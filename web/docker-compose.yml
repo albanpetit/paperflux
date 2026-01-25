@@ -1,0 +1,46 @@
+version: '3.8'
+name: "paperflux"
+
+services:
+  sinatra-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: paperflux:latest
+    container_name: paperflux
+    ports:
+      - "${PORT:-4568}:4568"
+    environment:
+      - RACK_ENV=production
+      - PORT=4568
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - SESSION_SECRET=${SESSION_SECRET:-change_this_in_production}
+    env_file:
+      - .env
+    restart: unless-stopped
+    # Required for Chromium to run in container
+    security_opt:
+      - seccomp:unconfined
+    # Shared memory for Chrome (important for headless browser)
+    shm_size: '512mb'
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          memory: 512M
+    # Health check
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4568/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    # Logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

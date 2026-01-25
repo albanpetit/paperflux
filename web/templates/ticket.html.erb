@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=384, initial-scale=1.0">
+    <title>GitHub Stats - Thermal Print</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background: #ffffff;
+            padding: 0;
+            margin: 0;
+            width: 384px;
+        }
+
+        #printable {
+            width: 384px;
+            background: #ffffff;
+            margin: 0;
+            position: relative;
+        }
+
+        .header {
+            background: #000000;
+            color: #ffffff;
+            padding: 20px 15px;
+            text-align: center;
+            border-bottom: 4px solid #000;
+        }
+
+        .logo-text {
+            font-size: 32px;
+            font-weight: 900;
+            letter-spacing: 3px;
+            margin-bottom: 8px;
+        }
+
+        .logo-text img {
+            height: 80px;
+            width: auto;
+            display: block;
+            margin: 0 auto;
+            filter: brightness(0) invert(1);
+        }
+
+        .subtitle {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            font-weight: 600;
+            padding: 5px 10px;
+            border: 2px solid #ffffff;
+            display: inline-block;
+            margin-top: 5px;
+        }
+
+        .date {
+            font-size: 10px;
+            margin-top: 10px;
+            opacity: 0.9;
+        }
+
+        .separator {
+            height: 3px;
+            background: #000000;
+            margin: 0;
+        }
+
+        .separator-dotted {
+            border-top: 2px dashed #000000;
+            margin: 15px 0;
+        }
+
+        .main-stat {
+            text-align: center;
+            padding: 25px 15px;
+            background: #ffffff;
+            border-bottom: 3px solid #000;
+        }
+
+        .big-number {
+            font-size: 72px;
+            font-weight: 900;
+            color: #000000;
+            line-height: 1;
+            letter-spacing: -3px;
+        }
+
+        .big-label {
+            font-size: 14px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            margin-top: 8px;
+            color: #000000;
+        }
+
+        .progress-section {
+            padding: 15px;
+            background: #ffffff;
+        }
+
+        .progress-container {
+            border: 3px solid #000;
+            height: 20px;
+            position: relative;
+            background: #ffffff;
+        }
+
+        .progress-fill {
+            background: #000000;
+            height: 100%;
+            position: relative;
+        }
+
+        .progress-pattern {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-image: repeating-linear-gradient(
+                45deg,
+                transparent,
+                transparent 3px,
+                rgba(255,255,255,0.3) 3px,
+                rgba(255,255,255,0.3) 6px
+            );
+        }
+
+        .progress-labels {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 5px;
+            font-size: 10px;
+            font-weight: 700;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 0;
+            border-top: 3px solid #000;
+            border-bottom: 3px solid #000;
+        }
+
+        .stat-cell {
+            text-align: center;
+            padding: 15px 5px;
+            border-right: 2px solid #000;
+            background: #ffffff;
+        }
+
+        .stat-cell:last-child {
+            border-right: none;
+        }
+
+        .stat-icon {
+            font-size: 20px;
+            margin-bottom: 5px;
+            display: block;
+        }
+
+        .stat-value {
+            font-size: 24px;
+            font-weight: 900;
+            display: block;
+            color: #000000;
+        }
+
+        .stat-label {
+            font-size: 9px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-top: 3px;
+        }
+
+        .section {
+            padding: 15px;
+            background: #ffffff;
+        }
+
+        .section-title {
+            font-size: 16px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            padding: 8px;
+            background: #000000;
+            color: #ffffff;
+            text-align: center;
+            margin-bottom: 15px;
+        }
+
+        .chart-container {
+            background: #ffffff;
+            padding: 10px;
+            border: 3px solid #000;
+            margin-bottom: 15px;
+        }
+
+        .repo-list {
+            background: #ffffff;
+        }
+
+        .repo-item {
+            border: 3px solid #000;
+            padding: 15px 12px;
+            margin-bottom: 10px;
+            background: #ffffff;
+            position: relative;
+        }
+
+        .repo-rank {
+            position: absolute;
+            top: -2px;
+            left: -2px;
+            background: #000000;
+            color: #ffffff;
+            width: 28px;
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 900;
+            font-size: 14px;
+            border: 2px solid #000;
+        }
+
+        .repo-content {
+            padding-left: 32px;
+        }
+
+        .repo-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 8px;
+        }
+
+        .repo-name {
+            font-size: 13px;
+            font-weight: 900;
+            color: #000000;
+            word-wrap: break-word;
+            flex: 1;
+            line-height: 1.2;
+        }
+
+        .repo-lang {
+            display: inline-block;
+            border: 2px solid #000;
+            padding: 2px 6px;
+            font-size: 8px;
+            font-weight: 700;
+            text-transform: uppercase;
+            margin-left: 8px;
+            white-space: nowrap;
+        }
+
+        .repo-stats {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+            margin-top: 8px;
+        }
+
+        .repo-stat {
+            text-align: center;
+            padding: 6px 4px;
+            border: 2px solid #000;
+            background: #fff;
+        }
+
+        .repo-stat-value {
+            font-size: 14px;
+            font-weight: 900;
+            display: block;
+            line-height: 1;
+        }
+
+        .repo-stat-label {
+            font-size: 6px;
+            font-weight: 700;
+            text-transform: uppercase;
+            margin-top: 2px;
+            display: block;
+            letter-spacing: 0.2px;
+        }
+
+        .languages-section {
+            padding: 15px;
+            background: #ffffff;
+        }
+
+        .lang-item {
+            display: flex;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+
+        .lang-name {
+            width: 80px;
+            font-size: 11px;
+            font-weight: 700;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .lang-bar-container {
+            flex: 1;
+            height: 16px;
+            border: 2px solid #000;
+            background: #ffffff;
+            margin: 0 8px;
+        }
+
+        .lang-bar {
+            height: 100%;
+            background: #000000;
+        }
+
+        .lang-percent {
+            width: 40px;
+            font-size: 10px;
+            font-weight: 700;
+            text-align: right;
+        }
+
+        .message-box {
+            background: #000000;
+            color: #ffffff;
+            padding: 20px 15px;
+            text-align: center;
+            border: 4px solid #000;
+        }
+
+        .message-text {
+            font-size: 24px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            margin-bottom: 5px;
+        }
+
+        .message-sub {
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .footer {
+            background: #ffffff;
+            padding: 15px;
+            text-align: center;
+            border-top: 4px solid #000;
+        }
+
+        .footer-username {
+            font-size: 18px;
+            font-weight: 900;
+            margin-bottom: 5px;
+            color: #000000;
+        }
+
+        .footer-link {
+            font-size: 11px;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .footer-time {
+            font-size: 9px;
+            padding-top: 8px;
+            border-top: 2px solid #000;
+            margin-top: 8px;
+            display: inline-block;
+        }
+
+        .bio-section {
+            padding: 12px 15px;
+            background: #ffffff;
+            font-size: 11px;
+            text-align: center;
+            font-style: italic;
+            border-bottom: 2px dashed #000;
+        }
+
+        /* Weekly commits chart */
+        .chart-bars {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            padding: 10px 5px;
+            border: 3px solid #000;
+            background: #fff;
+        }
+
+        .chart-bar-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            flex: 1;
+            margin: 0 2px;
+        }
+
+        .chart-bar {
+            width: 100%;
+            max-width: 35px;
+            background: #000;
+            min-height: 2px;
+        }
+
+        .chart-bar-value {
+            font-size: 9px;
+            font-weight: 900;
+            margin-bottom: 3px;
+        }
+
+        .chart-bar-label {
+            font-size: 8px;
+            font-weight: 700;
+            margin-top: 5px;
+            text-transform: uppercase;
+        }
+
+        .chart-legend {
+            display: flex;
+            justify-content: space-between;
+            font-size: 9px;
+            font-weight: 700;
+            margin-top: 8px;
+            padding: 0 5px;
+        }
+
+        /* Contributions grid */
+        .contrib-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .contrib-item {
+            border: 2px solid #000;
+            padding: 10px;
+            text-align: center;
+            background: #fff;
+        }
+
+        .contrib-value {
+            font-size: 20px;
+            font-weight: 900;
+            display: block;
+        }
+
+        .contrib-label {
+            font-size: 8px;
+            font-weight: 700;
+            text-transform: uppercase;
+            margin-top: 3px;
+        }
+
+        .contrib-total {
+            grid-column: span 2;
+            background: #000;
+            color: #fff;
+            border: 3px solid #000;
+        }
+
+        .contrib-total .contrib-value {
+            font-size: 28px;
+        }
+    </style>
+</head>
+<body>
+    <div id="printable">
+        <!-- Header -->
+        <div class="header">
+            <div class="logo-text"><img src="<%= assets[:logo].start_with?('/images/') ? assets[:logo] : "file://#{assets[:logo]}" %>"></div>
+            <div class="subtitle">Profile Stats</div>
+            <div class="date"><%= Time.now.strftime('%B %d, %Y') %></div>
+        </div>
+
+        <div class="separator"></div>
+
+        <% if stats[:bio] && !stats[:bio].empty? %>
+        <div class="bio-section">
+            "<%= truncate(stats[:bio], 100) %>"
+        </div>
+        <% end %>
+
+        <!-- Stat principale : Total Stars -->
+        <div class="main-stat">
+            <div class="big-number"><%= format_number(stats[:total_stars]) %></div>
+            <div class="big-label">Total Stars</div>
+        </div>
+
+        <!-- Progress bar vers objectif -->
+        <% goal = [stats[:total_stars] * 1.5, 100].max.to_i %>
+        <% progress = [(stats[:total_stars].to_f / goal * 100), 100].min.round %>
+        <div class="progress-section">
+            <div class="progress-container">
+                <div class="progress-fill" style="width: <%= progress %>%;">
+                    <div class="progress-pattern"></div>
+                </div>
+            </div>
+            <div class="progress-labels">
+                <span>0</span>
+                <span>GOAL: <%= format_number(goal) %></span>
+            </div>
+        </div>
+
+        <div class="separator"></div>
+
+        <!-- Grid stats -->
+        <div class="stats-grid">
+            <div class="stat-cell">
+                <span class="stat-value"><%= format_number(stats[:followers]) %></span>
+                <span class="stat-label">Followers</span>
+            </div>
+            <div class="stat-cell">
+                <span class="stat-value"><%= format_number(stats[:public_repos]) %></span>
+                <span class="stat-label">Repos</span>
+            </div>
+            <div class="stat-cell">
+                <span class="stat-value"><%= format_number(stats[:total_forks]) %></span>
+                <span class="stat-label">Forks</span>
+            </div>
+        </div>
+
+        <% if stats[:weekly_commits] && stats[:weekly_commits].size > 0 %>
+        <div class="separator"></div>
+
+        <!-- Weekly Commits Chart -->
+        <div class="section">
+            <div class="section-title">Commits (7 days)</div>
+            <% max_commits = [stats[:weekly_commits].map { |d| d[:commits] || 0 }.max || 1, 1].max %>
+            <div class="chart-bars">
+                <% stats[:weekly_commits].each do |day| %>
+                    <% commits = day[:commits] || 0 %>
+                    <% bar_height = (commits.to_f / max_commits * 70).round %>
+                    <div class="chart-bar-item">
+                        <span class="chart-bar-value"><%= commits %></span>
+                        <div class="chart-bar" style="height: <%= [bar_height, 2].max %>px;"></div>
+                        <span class="chart-bar-label"><%= day[:day] || '?' %></span>
+                    </div>
+                <% end %>
+            </div>
+            <div class="chart-legend">
+                <span>Total: <%= stats.dig(:contributions, :total_commits) || 0 %> commits</span>
+                <span>Max: <%= max_commits %>/day</span>
+            </div>
+        </div>
+        <% end %>
+
+        <% if stats[:contributions] %>
+        <div class="separator"></div>
+
+        <!-- Contributions Summary -->
+        <div class="section">
+            <div class="section-title">Activity (7 days)</div>
+            <div class="contrib-grid">
+                <div class="contrib-item contrib-total">
+                    <span class="contrib-value"><%= stats[:contributions][:total_commits] || 0 %></span>
+                    <span class="contrib-label">Total Commits</span>
+                </div>
+                <div class="contrib-item">
+                    <span class="contrib-value"><%= stats[:contributions][:push_events] || 0 %></span>
+                    <span class="contrib-label">Pushes</span>
+                </div>
+                <div class="contrib-item">
+                    <span class="contrib-value"><%= stats[:contributions][:pr_events] || 0 %></span>
+                    <span class="contrib-label">Pull Requests</span>
+                </div>
+                <div class="contrib-item">
+                    <span class="contrib-value"><%= stats[:contributions][:issue_events] || 0 %></span>
+                    <span class="contrib-label">Issues</span>
+                </div>
+                <div class="contrib-item">
+                    <span class="contrib-value"><%= stats[:contributions][:review_events] || 0 %></span>
+                    <span class="contrib-label">Reviews</span>
+                </div>
+            </div>
+        </div>
+        <% end %>
+
+        <% if stats[:top_languages]&.any? %>
+        <div class="separator"></div>
+
+        <!-- Languages -->
+        <div class="section">
+            <div class="section-title">Top Languages</div>
+            <div class="languages-section">
+                <% total = stats[:top_languages].values.sum.to_f %>
+                <% stats[:top_languages].first(5).each do |lang, count| %>
+                    <% percentage = ((count / total) * 100).round(1) %>
+                    <div class="lang-item">
+                        <span class="lang-name"><%= lang %></span>
+                        <div class="lang-bar-container">
+                            <div class="lang-bar" style="width: <%= percentage %>%"></div>
+                        </div>
+                        <span class="lang-percent"><%= percentage %>%</span>
+                    </div>
+                <% end %>
+            </div>
+        </div>
+        <% end %>
+
+        <% if stats[:top_repos]&.any? %>
+        <div class="separator"></div>
+
+        <!-- Top Repos -->
+        <div class="section">
+            <div class="section-title">Top Repositories</div>
+            <div class="repo-list">
+                <% stats[:top_repos].first(3).each_with_index do |repo, index| %>
+                <div class="repo-item">
+                    <div class="repo-rank"><%= index + 1 %></div>
+                    <div class="repo-content">
+                        <div class="repo-header">
+                            <div class="repo-name"><%= truncate(repo[:name], 22) %></div>
+                            <% if repo[:language] %>
+                            <span class="repo-lang"><%= repo[:language] %></span>
+                            <% end %>
+                        </div>
+                        <div class="repo-stats">
+                            <div class="repo-stat">
+                                <span class="repo-stat-value"><%= format_number(repo[:stars]) %></span>
+                                <span class="repo-stat-label">Stars</span>
+                            </div>
+                            <div class="repo-stat">
+                                <span class="repo-stat-value"><%= format_number(repo[:forks]) %></span>
+                                <span class="repo-stat-label">Forks</span>
+                            </div>
+                            <div class="repo-stat">
+                                <span class="repo-stat-value"><%= format_size(repo[:size]) %></span>
+                                <span class="repo-stat-label">Size</span>
+                            </div>
+                            <div class="repo-stat">
+                                <span class="repo-stat-value"><%= format_age(repo[:created_at]) %></span>
+                                <span class="repo-stat-label">Age</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <% end %>
+            </div>
+        </div>
+        <% end %>
+
+        <div class="separator"></div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <div class="footer-username">@<%= stats[:username] %></div>
+            <div class="footer-link">github.com/<%= stats[:username] %></div>
+            <div class="footer-time"><%= Time.now.strftime('%d/%m/%Y - %H:%M') %></div>
+        </div>
+    </div>
+</body>
+</html>
