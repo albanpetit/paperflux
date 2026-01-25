@@ -1,0 +1,43 @@
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Temporary files
+*.png
+*.jpg
+*.jpeg
+*.gif
+output/
+tmp/
+log/
+*.log
+
+# Ruby
+*.gem
+*.rbc
+.bundle
+vendor/bundle
+Gemfile.lock
+
+# Test files
+test_*.rb
+spec/
+test/
+coverage/
+
+# OS files
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+
+# IDE
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Docker (keep Dockerfile and docker-compose.yml in git)
+# docker-compose.override.yml

@@ -1,0 +1,18 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+gem 'sinatra'
+gem 'puma'
+gem 'rack-protection'  # Security middleware
+gem 'ferrum'        # Chrome headless driver
+gem 'mini_magick'   # Image processing (B&W, resize)
+gem 'faraday'
+gem 'json'
+gem 'erb'
+gem 'rackup'
+gem 'dotenv'        # Load environment variables from .env
+
+group :development do
+  gem 'rerun'
+end

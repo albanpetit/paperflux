@@ -1,0 +1,17 @@
+name: "paperflux"
+
+services:
+  sinatra-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ../..:/workspaces:cached
+    environment:
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - CHROME_PATH=/usr/bin/chromium
+      - PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+    security_opt:
+      - seccomp:unconfined
+    shm_size: '256mb'
+    command: sleep infinity
