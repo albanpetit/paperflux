@@ -1,13 +1,22 @@
-name: Initial Server Setup
+name: Deploy to Production
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'web/**'
   workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
 
+defaults:
+  run:
+    working-directory: web
+
 jobs:
-  setup:
+  deploy:
     runs-on: ubuntu-latest
 
     permissions:
@@ -23,17 +32,20 @@ jobs:
         with:
           ruby-version: '3.3'
           bundler-cache: true
+          working-directory: web
 
       - name: Install Kamal
         run: gem install kamal
 
       - name: Install cloudflared
+        working-directory: .
         run: |
           curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflared.list
           sudo apt-get update && sudo apt-get install -y cloudflared
 
       - name: Setup SSH
+        working-directory: .
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
@@ -67,8 +79,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Run Kamal setup
-        run: kamal setup
+      - name: Deploy with Kamal
+        run: kamal deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
