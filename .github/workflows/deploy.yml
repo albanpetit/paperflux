@@ -65,9 +65,8 @@ jobs:
       - name: Setup Kamal secrets
         run: |
           mkdir -p .kamal
-          printf '#!/usr/bin/env bash\necho "GITHUB_TOKEN=%s"\necho "SESSION_SECRET=%s"\n' \
-            "$GITHUB_TOKEN" "$SESSION_SECRET" > .kamal/secrets
-          chmod +x .kamal/secrets
+          echo "GITHUB_TOKEN=${GITHUB_TOKEN}" > .kamal/secrets
+          echo "SESSION_SECRET=${SESSION_SECRET}" >> .kamal/secrets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
