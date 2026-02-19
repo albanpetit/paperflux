@@ -15,4 +15,5 @@ gem 'dotenv'        # Load environment variables from .env
 
 group :development do
   gem 'rerun'
+  gem 'kamal', require: false  # Deployment tool
 end

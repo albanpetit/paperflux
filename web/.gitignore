@@ -41,3 +41,9 @@ Thumbs.db
 
 # Docker (keep Dockerfile and docker-compose.yml in git)
 # docker-compose.override.yml
+
+# Kamal - NEVER commit secrets
+.kamal/secrets
+.kamal/.env
+.kamal/secrets.*
+!.kamal/secrets-example
