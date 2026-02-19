@@ -18,7 +18,7 @@ log/
 *.rbc
 .bundle
 vendor/bundle
-Gemfile.lock
+# Gemfile.lock - KEEP in git for production deployments
 
 # Test files
 test_*.rb
