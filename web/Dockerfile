@@ -1,11 +1,29 @@
 # Production Dockerfile for PaperFlux GitHub Stats Generator
-FROM ruby:3.3-slim
+# Multi-stage build for smaller images
+# Supports: amd64, arm64 (Docker Compose, Kamal, standalone)
 
-# Install system dependencies
+FROM ruby:3.3-slim AS builder
+
+# Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    # Build tools
     build-essential \
     git \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+WORKDIR /app
+
+# Install gems (build stage)
+COPY Gemfile Gemfile.lock* ./
+RUN bundle config set --local deployment 'true' \
+    && bundle config set --local without 'development test' \
+    && bundle install --jobs 4 --retry 3
+
+# Final stage
+FROM ruby:3.3-slim
+
+# Install runtime dependencies only
+RUN apt-get update && apt-get install -y --no-install-recommends \
     # Chrome/Chromium and dependencies
     chromium \
     chromium-driver \
@@ -33,14 +51,10 @@ ENV CHROME_PATH=/usr/bin/chromium \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     CHROME_BIN=/usr/bin/chromium
 
-# Create app directory
 WORKDIR /app
 
-# Copy Gemfile and install gems
-COPY Gemfile Gemfile.lock* ./
-RUN bundle config set --local deployment 'true' \
-    && bundle config set --local without 'development test' \
-    && bundle install --jobs 4 --retry 3
+# Copy gems from builder
+COPY --from=builder /usr/local/bundle /usr/local/bundle
 
 # Copy application code
 COPY . .
