@@ -51,7 +51,7 @@ ssh:
 
 # Builder configuration
 builder:
-  arch: amd64
+  arch: arm64
 
 # Logging
 logging:
