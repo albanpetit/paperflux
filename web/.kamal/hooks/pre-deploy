@@ -13,9 +13,9 @@ if [ ! -f .env ]; then
     echo "Deployment will use environment variables from Kamal secrets"
 fi
 
-# Check if Dockerfile.kamal exists
-if [ ! -f Dockerfile.kamal ]; then
-    echo "Error: Dockerfile.kamal not found"
+# Check if Dockerfile exists
+if [ ! -f Dockerfile ]; then
+    echo "Error: Dockerfile not found"
     exit 1
 fi
 
