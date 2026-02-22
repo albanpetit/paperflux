@@ -8,6 +8,10 @@ require 'json'
 require_relative 'lib/github_client'
 require_relative 'lib/ticket_generator'
 
+# Sessions (required by Rack::Protection::SessionHijacking)
+set :session_secret, ENV.fetch('SESSION_SECRET')
+enable :sessions
+
 # Security headers
 use Rack::Protection
 use Rack::Protection::RemoteToken
