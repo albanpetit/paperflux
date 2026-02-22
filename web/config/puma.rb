@@ -21,14 +21,8 @@ environment ENV.fetch("RACK_ENV") { "production" }
 # Preload application for faster worker spawn times
 preload_app!
 
-# Redirect stdout and stderr to log files
-stdout_redirect ENV.fetch("PUMA_STDOUT") { 'log/puma.stdout.log' }, ENV.fetch("PUMA_STDERR") { 'log/puma.stderr.log' }, true
-
-# PID file
-pidfile ENV.fetch("PUMA_PIDFILE") { 'tmp/puma.pid' }
-
-# State file
-state_path ENV.fetch("PUMA_STATE") { 'tmp/puma.state' }
+# Note: In Docker, stdout/stderr are captured by the Docker log driver (json-file).
+# No need to redirect to files or manage PID/state files.
 
 # Enable graceful restart
 # on_worker_boot do
