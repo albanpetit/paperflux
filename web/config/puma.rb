@@ -33,5 +33,3 @@ preload_app!
 #   # Clean up connections before forking
 # end
 
-# Allow puma to be restarted by `rails restart` command
-plugin :tmp_restart
