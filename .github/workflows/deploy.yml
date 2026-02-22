@@ -65,10 +65,10 @@ jobs:
       - name: Setup Kamal secrets
         run: |
           mkdir -p .kamal
-          echo "GITHUB_TOKEN=${GITHUB_TOKEN}" > .kamal/secrets
+          echo "GITHUB_TOKEN=${GH_API_TOKEN}" > .kamal/secrets
           echo "SESSION_SECRET=${SESSION_SECRET}" >> .kamal/secrets
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_API_TOKEN: ${{ secrets.GH_API_TOKEN }}
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
       - name: Log in to GitHub Container Registry
