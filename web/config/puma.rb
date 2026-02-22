@@ -12,9 +12,6 @@ workers ENV.fetch("WEB_CONCURRENCY") { 2 }
 threads_count = ENV.fetch("PUMA_THREADS") { 5 }
 threads threads_count, threads_count
 
-# Bind to port
-port ENV.fetch("PORT") { 4568 }
-
 # Bind to all interfaces
 bind "tcp://0.0.0.0:#{ENV.fetch('PORT') { 4568 }}"
 
