@@ -4,10 +4,6 @@
 .env.*.local
 
 # Temporary files
-*.png
-*.jpg
-*.jpeg
-*.gif
 output/
 tmp/
 log/
