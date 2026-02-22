@@ -15,8 +15,7 @@ WORKDIR /app
 
 # Install gems (build stage)
 COPY Gemfile Gemfile.lock* ./
-RUN bundle config set --local deployment 'true' \
-    && bundle config set --local without 'development test' \
+RUN bundle config set --local without 'development test' \
     && bundle install --jobs 4 --retry 3
 
 # Final stage
