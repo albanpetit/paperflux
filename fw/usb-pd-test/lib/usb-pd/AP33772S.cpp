@@ -614,6 +614,43 @@ int AP33772S::currentMap(int current)
   return ((current - 1250) / 250) + 1;
 }
 
+/**
+ * @brief Search for a fixed PDO matching a target voltage with at least a minimum current
+ * @param targetVoltageMV target voltage in mV (e.g. 9000 for 9V, 5000 for 5V)
+ * @param minCurrentMA minimum acceptable current in mA (e.g. 2000 for 2A)
+ * @return 1-based PDO index if found, -1 otherwise
+ */
+int AP33772S::findFixedPDO(int targetVoltageMV, int minCurrentMA)
+{
+  int minCurrentCode = currentMap(minCurrentMA);
+  if (minCurrentCode < 0) return -1; // invalid current argument
+
+  for (int i = 0; i < MAX_PDO_ENTRIES; i++) {
+    // Skip empty entries
+    if (SRC_SPRandEPRpdoArray[i].byte0 == 0 && SRC_SPRandEPRpdoArray[i].byte1 == 0)
+      continue;
+
+    // Only fixed PDOs (type == 0)
+    if (SRC_SPRandEPRpdoArray[i].fixed.type != 0)
+      continue;
+
+    // SPR (indices 0-6): voltage unit = 100mV
+    // EPR (indices 7-12): voltage unit = 200mV
+    bool isEPR = (i >= 7);
+    int voltageMV = SRC_SPRandEPRpdoArray[i].fixed.voltage_max * (isEPR ? 200 : 100);
+
+    if (voltageMV != targetVoltageMV)
+      continue;
+
+    // Check that the PDO supports at least minCurrentMA
+    if ((int)SRC_SPRandEPRpdoArray[i].fixed.current_max < minCurrentCode)
+      continue;
+
+    return i + 1; // 1-based index expected by setFixPDO()
+  }
+  return -1;
+}
+
 void AP33772S::displayCurrentRange(unsigned int current_max) {
   switch (current_max) {
     case 0:

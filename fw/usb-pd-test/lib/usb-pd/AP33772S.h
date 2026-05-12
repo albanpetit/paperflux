@@ -204,6 +204,7 @@ public:
   int getNumPDO();
   int getPPSIndex();
   int getAVSIndex();
+  int findFixedPDO(int targetVoltageMV, int minCurrentMA);
   
   byte existPPS = 0; // PPS flag for setVoltage()
   byte existAVS = 0; // AVS flag for setVoltage()
