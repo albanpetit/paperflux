@@ -5,6 +5,8 @@ require 'mini_magick'
 require 'erb'
 require 'fileutils'
 require 'tmpdir'
+require 'securerandom'
+require 'tempfile'
 
 class TicketGenerator
   TICKET_WIDTH = 384
@@ -49,10 +51,12 @@ class TicketGenerator
     page.set_viewport(width: TICKET_WIDTH, height: 800)
 
     # Save HTML to temp file and navigate to it (more reliable than page.content=)
-    html_path = File.join(Dir.tmpdir, "ticket_html_#{Time.now.to_i}_#{rand(1000)}.html")
-    File.write(html_path, html_content)
+    html_file = Tempfile.new(['ticket_html', '.html'], Dir.tmpdir)
+    html_file.chmod(0600)
+    html_file.write(html_content)
+    html_file.flush
 
-    page.go_to("file://#{html_path}")
+    page.go_to("file://#{html_file.path}")
 
     # Wait for DOM to be ready
     page.evaluate('document.readyState')
@@ -63,15 +67,16 @@ class TicketGenerator
     page.set_viewport(width: TICKET_WIDTH, height: [body_height, 100].max)
 
     # Take screenshot to temp file
-    temp_path = File.join(Dir.tmpdir, "ticket_#{Time.now.to_i}_#{rand(1000)}.png")
-    page.screenshot(path: temp_path, full: true)
+    png_file = Tempfile.new(['ticket', '.png'], Dir.tmpdir)
+    png_file.chmod(0600)
+    png_file.close
+    page.screenshot(path: png_file.path, full: true)
 
     page.close
+    html_file.close
+    html_file.unlink
 
-    # Cleanup HTML temp file
-    File.delete(html_path) if File.exist?(html_path)
-
-    temp_path
+    png_file.path
   end
 
   def convert_to_thermal(png_path)
@@ -91,8 +96,8 @@ class TicketGenerator
     image.format 'png'
     blob = image.to_blob
 
-    # Cleanup temp file
-    File.delete(png_path) if File.exist?(png_path)
+    # Cleanup temp file atomically
+    File.unlink(png_path)
 
     blob
   end
@@ -176,7 +181,7 @@ class TicketGenerator
         else
           "#{days}d"
         end
-      rescue
+      rescue ArgumentError, TypeError
         'N/A'
       end
     end

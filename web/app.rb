@@ -42,6 +42,12 @@ configure do
   enable :logging
 end
 
+VALID_USERNAME = /\A[a-zA-Z0-9_-]{1,39}\z/
+
+def validate_username!(username)
+  halt 400, { 'Content-Type' => 'application/json' }, { error: 'Invalid username' }.to_json unless username.match?(VALID_USERNAME)
+end
+
 # Singleton generator to reuse browser instance
 $generator = nil
 
@@ -75,6 +81,7 @@ end
 
 # Debug endpoint to see raw events
 get '/debug/:username' do
+  validate_username!(params[:username])
   content_type :json
   client = GithubClient.new
   events = client.fetch_events(params[:username]) || []
@@ -89,7 +96,7 @@ get '/debug/:username' do
     begin
       event_date = Time.parse(e['created_at']).localtime.to_date
       event_date >= week_start && event_date <= today
-    rescue
+    rescue ArgumentError, TypeError
       false
     end
   end
@@ -125,15 +132,18 @@ get '/debug/:username' do
 end
 
 get '/ticket/:username.png' do
+  validate_username!(params[:username])
   generate_ticket(params[:username])
 end
 
 get '/ticket/:username' do
+  validate_username!(params[:username])
   generate_ticket(params[:username])
 end
 
 # Debug endpoint to preview HTML
 get '/preview/:username' do
+  validate_username!(params[:username])
   stats = fetch_github_stats(params[:username])
   return if stats.nil?
 

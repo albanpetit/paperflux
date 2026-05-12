@@ -44,7 +44,7 @@ class GithubClient
   rescue Faraday::ResourceNotFound
     nil
   rescue Faraday::Error => e
-    puts "GitHub API error: #{e.message}"
+    warn "[GithubClient] fetch_user failed: #{e.message}"
     nil
   end
 
@@ -68,7 +68,7 @@ class GithubClient
 
     repos
   rescue Faraday::Error => e
-    puts "GitHub API error fetching repos: #{e.message}"
+    warn "[GithubClient] fetch_repos failed: #{e.message}"
     []
   end
 
@@ -92,7 +92,7 @@ class GithubClient
 
     events
   rescue Faraday::Error => e
-    puts "GitHub API error fetching events: #{e.message}"
+    warn "[GithubClient] fetch_events failed: #{e.message}"
     []
   end
 
@@ -121,17 +121,17 @@ class GithubClient
     data = JSON.parse(response.body)
 
     if data['errors']
-      puts "GraphQL errors: #{data['errors'].inspect}"
+      warn "[GithubClient] GraphQL errors: #{data['errors'].inspect}"
       return nil
     end
 
     data.dig('data', 'user', 'contributionsCollection')
   rescue Faraday::Error => e
-    puts "GitHub GraphQL API error: #{e.message}"
-    puts e.response&.body if e.response
+    warn "[GithubClient] fetch_contributions_graphql failed: #{e.message}"
+    warn "[GithubClient] Response body: #{e.response&.body}" if e.response
     nil
-  rescue => e
-    puts "Unexpected error in GraphQL: #{e.class} - #{e.message}"
+  rescue StandardError => e
+    warn "Unexpected error in GraphQL: #{e.class} - #{e.message}"
     nil
   end
 
