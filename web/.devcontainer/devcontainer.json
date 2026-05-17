@@ -10,7 +10,7 @@
   "forwardPorts": [
     4568
   ],
-  "postCreateCommand": "bundle install",
+  "postCreateCommand": "bundle lock --add-platform aarch64-linux && bundle install",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -26,5 +26,8 @@
   },
   "remoteEnv": {
     "GITHUB_TOKEN": "${localEnv:GITHUB_TOKEN}"
-  }
+  },
+  "mounts": [
+    "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,consistency=cached,readonly"
+  ]
 }
