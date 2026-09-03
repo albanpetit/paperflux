@@ -20,6 +20,9 @@ public:
   // Returns true on success.
   bool begin();
 
+  // True once a target voltage has been negotiated and verified on VBUS.
+  bool isReady() const { return _ready; }
+
   // Print voltage / current / temperature to Serial (call from loop).
   void printStatus();
 

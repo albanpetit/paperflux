@@ -14,7 +14,10 @@ bool UsbPD::begin() {
   Wire.begin();
   delay(1000); // allow the PD controller to boot and advertise profiles
 
-  _controller.begin();
+  if (!_controller.begin()) {
+    Log::error("USB-PD", "PD controller unreachable — cannot negotiate power");
+    return false;
+  }
   _controller.displayProfiles();
 
   for (int i = 0; i < _numTargets; i++) {
@@ -30,8 +33,14 @@ bool UsbPD::begin() {
     _targetVoltage = voltageMV;
     Log::info("USB-PD", "Requesting PDO %d: %dV @ %dA", pdoIndex, voltageMV / 1000, currentMA / 1000);
 
-    _controller.setFixPDO(pdoIndex, currentMA);
-    _controller.setOutput(1);
+    if (!_controller.setFixPDO(pdoIndex, currentMA)) {
+      Log::warn("USB-PD", "PDO %d request rejected, trying next", pdoIndex);
+      continue;
+    }
+    if (!_controller.setOutput(1)) {
+      Log::warn("USB-PD", "Enabling output failed, trying next");
+      continue;
+    }
     delay(500);
 
     int vreq  = _controller.readVREQ();
@@ -40,16 +49,20 @@ bool UsbPD::begin() {
 
     Log::info("USB-PD", "VREQ=%dmV  IREQ=%dmA  VBUS=%dmV", vreq, ireq, vmeas);
 
-    if (abs(vmeas - _targetVoltage) <= 500) {
+    if (vmeas >= 0 && abs(vmeas - _targetVoltage) <= 500) {
       Log::ok("USB-PD", "Voltage OK (%dV)", _targetVoltage / 1000);
       _ready = true;
       return true;
     }
 
     Log::warn("USB-PD", "VBUS=%dmV differs from target=%dmV, trying next", vmeas, _targetVoltage);
+    // Drop the output before renegotiating so the next PDO starts from a known state.
+    _controller.setOutput(0);
+    delay(100);
   }
 
   Log::error("USB-PD", "No compatible PDO found.");
+  _controller.setOutput(0);
   return false;
 }
 

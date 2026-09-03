@@ -34,6 +34,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define READ_BUFF_LENGTH 128
 #define WRITE_BUFF_LENGTH 6
 #define SRCPDO_LENGTH 28
+// Bytes fetched from CMD_SRCPDO: 2 per PDO entry
+#define SRCPDO_READ_LENGTH (MAX_PDO_ENTRIES * 2)
 
 #define CMD_STATUS    0x01 //Reset to 0 after very Read
 #define CMD_MASK      0x02
@@ -165,20 +167,25 @@ class AP33772S
 {
 public:
   AP33772S(TwoWire &wire = Wire);
-  void begin();
+
+  // Fetch the source PDO profiles. Returns false if the controller does not
+  // answer on I2C (absent, unpowered or wrong bus).
+  bool begin();
   void displayPDOInfo(int pdoIndex);
   void displayProfiles();
   void mapPPSAVSInfo();
-  void setFixPDO(int pdoIndex, int max_current);
-  void setPPSPDO(int pdoIndex, int target_voltage, int max_current);
-  void setAVSPDO(int pdoIndex, int target_voltage, int max_current);
+  // All three return false if the request is rejected locally (bad index,
+  // wrong profile type, current/voltage out of range) or if the I2C write fails.
+  bool setFixPDO(int pdoIndex, int max_current);
+  bool setPPSPDO(int pdoIndex, int target_voltage, int max_current);
+  bool setAVSPDO(int pdoIndex, int target_voltage, int max_current);
   // void setVoltage(int targetVoltage); // Unit in mV
   void setNTC(int TR25, int TR50, int TR75, int TR100);
   bool setOutput(uint8_t flag);
   // void setMask(AP33772_MASK flag);
   // void clearMask(AP33772_MASK flag);
 
-  // Monitor functions
+  // Monitor functions — all return -1 if the I2C transaction fails
   int readTemp();
   int readVoltage();
   int readCurrent();
@@ -210,11 +217,13 @@ public:
   byte existAVS = 0; // AVS flag for setVoltage()
 
 private:
-  static void i2c_read(byte slvAddr, byte cmdAddr, byte len);
-  static void i2c_write(byte slvAddr, byte cmdAddr, byte len);
+  // Both return false on I2C error (NACK or short read).
+  // Non-static so they honour the TwoWire instance given to the constructor.
+  bool i2c_read(byte slvAddr, byte cmdAddr, byte len);
+  bool i2c_write(byte slvAddr, byte cmdAddr, byte len);
   TwoWire *_i2cPort = &Wire;
-  static byte readBuf[READ_BUFF_LENGTH];
-  static byte writeBuf[WRITE_BUFF_LENGTH];
+  byte readBuf[READ_BUFF_LENGTH] = {0};
+  byte writeBuf[WRITE_BUFF_LENGTH] = {0};
 
   int _indexPPSUser = -1; // for getPPSIndex();
   int _indexAVSUser = -1; // for getAVSIndex();
