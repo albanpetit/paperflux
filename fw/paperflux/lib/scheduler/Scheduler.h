@@ -18,7 +18,12 @@ public:
 
   // Sync time via NTP and report next scheduled print.
   // Must be called after WiFi is connected. Returns true on success.
+  // Safe to call again to retry after a failed sync.
   bool begin();
+
+  // True once NTP has been synced. isDue() always returns false before that,
+  // since no scheduling decision can be trusted without a valid clock.
+  bool isSynced() const { return _ntpSynced; }
 
   // Returns true if the interval has elapsed since the last markDone().
   // Always returns true on first run (never printed before).
@@ -32,5 +37,6 @@ private:
   bool _ntpSynced;
   Preferences _prefs;
 
+  int64_t _loadLastPrint();
   void _formatRemaining(unsigned long seconds, char* buf, size_t len);
 };

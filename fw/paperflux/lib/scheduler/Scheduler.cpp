@@ -25,9 +25,7 @@ bool Scheduler::begin() {
   strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", gmtime(&now));
   Log::ok("NTP", "%s UTC", ts);
 
-  _prefs.begin("scheduler", true);
-  int64_t lastPrint = _prefs.getLong64("lastPrint", 0);
-  _prefs.end();
+  int64_t lastPrint = _loadLastPrint();
 
   char tbuf[32];
   if (lastPrint == 0) {
@@ -48,22 +46,32 @@ bool Scheduler::begin() {
 bool Scheduler::isDue() {
   if (!_ntpSynced) return false;
 
-  _prefs.begin("scheduler", true);
-  int64_t lastPrint = _prefs.getLong64("lastPrint", 0);
-  _prefs.end();
-
+  int64_t lastPrint = _loadLastPrint();
   if (lastPrint == 0) return true;
 
   time_t now;
   time(&now);
-  return (unsigned long)(now - (time_t)lastPrint) >= _intervalSeconds;
+
+  // An NTP correction can move the clock backwards and leave lastPrint in the
+  // future. Compare signed: the previous unsigned subtraction wrapped to a huge
+  // elapsed time and triggered a spurious print.
+  int64_t elapsed = (int64_t)now - lastPrint;
+  if (elapsed < 0) {
+    Log::warn("SCHED", "Last print is %llds in the future — clock skew, holding", -elapsed);
+    return false;
+  }
+
+  return (uint64_t)elapsed >= (uint64_t)_intervalSeconds;
 }
 
 void Scheduler::markDone() {
   time_t now;
   time(&now);
 
-  _prefs.begin("scheduler", false);
+  if (!_prefs.begin("scheduler", false)) {
+    Log::error("SCHED", "Cannot open NVS — next boot may reprint");
+    return;
+  }
   _prefs.putLong64("lastPrint", (int64_t)now);
   _prefs.end();
 
@@ -72,16 +80,37 @@ void Scheduler::markDone() {
   Log::ok("SCHED", "Print done — next in %s", tbuf);
 }
 
+// snprintf() returns the length it *would* have written, so advancing the
+// cursor by its raw return value can push it past the end of the buffer and
+// make the remaining size underflow on the next call. Clamp instead.
+static size_t _append(char* buf, size_t len, size_t off, const char* fmt, unsigned long v) {
+  if (off + 1 >= len) return off;
+  int n = snprintf(buf + off, len - off, fmt, v);
+  if (n < 0) return off;
+  return ((size_t)n < len - off) ? off + (size_t)n : len - 1;
+}
+
 void Scheduler::_formatRemaining(unsigned long s, char* buf, size_t len) {
+  if (!buf || len == 0) return;
+  buf[0] = '\0';
+
   unsigned long w = s / 604800; s %= 604800;
   unsigned long d = s / 86400;  s %= 86400;
   unsigned long h = s / 3600;   s %= 3600;
   unsigned long m = s / 60;
 
-  char* p = buf;
-  char* end = buf + len;
-  if (w) p += snprintf(p, end - p, "%luw ", w);
-  if (d) p += snprintf(p, end - p, "%lud ", d);
-  if (h) p += snprintf(p, end - p, "%luh ", h);
-  snprintf(p, end - p, "%lum", m);
+  size_t off = 0;
+  if (w) off = _append(buf, len, off, "%luw ", w);
+  if (d) off = _append(buf, len, off, "%lud ", d);
+  if (h) off = _append(buf, len, off, "%luh ", h);
+  _append(buf, len, off, "%lum", m);
+}
+
+// Opens the namespace read-only; returns 0 when it does not exist yet
+// (first boot) instead of letting Preferences log an error.
+int64_t Scheduler::_loadLastPrint() {
+  if (!_prefs.begin("scheduler", true)) return 0;
+  int64_t v = _prefs.getLong64("lastPrint", 0);
+  _prefs.end();
+  return v;
 }
