@@ -1,7 +1,9 @@
 #include "Printer.h"
+#include "RootCA.h"
 #include <Log.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <time.h>
 
 // uzlib (ArduinoUZlib): software-only DEFLATE/zlib decompressor — no ROM dependency
 #include <uzlib.h>
@@ -382,15 +384,31 @@ bool Printer::printUrl(const char* url) {
   Log::info("PRINT", "Heap before fetch: %u bytes free", ESP.getFreeHeap());
   Log::info("PRINT", "Fetching %s", url);
 
+  // Certificate validity is checked against the system clock, so a device that
+  // has not synced NTP yet would fail the handshake for the wrong reason.
+  time_t now = 0;
+  time(&now);
+  if (now < 1000000000UL) {
+    Log::error("PRINT", "Clock not set — cannot validate the TLS certificate");
+    return false;
+  }
+
   WiFiClientSecure client;
-  client.setInsecure();
+  client.setCACert(TICKET_ROOT_CA);
 
   HTTPClient http;
-  http.begin(client, url);
+  if (!http.begin(client, url)) {
+    Log::error("PRINT", "Malformed URL: %s", url);
+    return false;
+  }
   int code = http.GET();
 
   if (code != HTTP_CODE_OK) {
-    Log::error("PRINT", "HTTP %d", code);
+    if (code < 0)
+      Log::error("PRINT", "Connection failed (%d) — TLS handshake or network; "
+                          "if the CA rotated, regenerate RootCA.h", code);
+    else
+      Log::error("PRINT", "HTTP %d", code);
     http.end();
     return false;
   }
