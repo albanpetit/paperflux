@@ -33,7 +33,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define AP33772S_ADDRESS 0x52
 #define READ_BUFF_LENGTH 128
 #define WRITE_BUFF_LENGTH 6
-#define SRCPDO_LENGTH 28
 // Bytes fetched from CMD_SRCPDO: 2 per PDO entry
 #define SRCPDO_READ_LENGTH (MAX_PDO_ENTRIES * 2)
 
@@ -143,7 +142,8 @@ typedef struct {
       byte byte1;
   };
   };
-  unsigned long data;
+  // A `unsigned long data` member used to sit here, outside the union: unused,
+  // and 4 bytes wide for a 2-byte register, which doubled the array footprint.
 } SRC_SPRandEPR_PDO_Fields;
 
 //DONE
@@ -208,7 +208,6 @@ public:
 
   // Advance function to handle in other lib
 
-  int getNumPDO();
   int getPPSIndex();
   int getAVSIndex();
   int findFixedPDO(int targetVoltageMV, int minCurrentMA);

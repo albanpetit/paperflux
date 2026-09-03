@@ -14,6 +14,10 @@
 // Rows buffered per strip send — 32 rows × 48 bytes = 1536 bytes
 #define STRIP_HEIGHT       32
 
+// Size of the HardwareSerial TX ring buffer, which bounds how much a single
+// bitmap command may push without blocking.
+#define UART_TX_BUFFER     256
+
 // Sanity bounds on the decoded image, and on how many IDAT chunks we index.
 #define PNG_MAX_WIDTH      4096
 #define PNG_MAX_HEIGHT     20000
@@ -128,7 +132,10 @@ static void _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n)
 // starves the FreeRTOS idle task, triggering the Task Watchdog Timer (TWDT).
 static void _sendStrip(HardwareSerial& serial, int printW, int rows, const uint8_t* strip) {
   const int bytesPerRow = (printW + 7) / 8;
-  const int maxChunk    = max(1, min(255, 256 / bytesPerRow));
+  // UART_TX_BUFFER is the driver's TX ring size: capping a chunk at command +
+  // payload keeps write() from blocking, so the delay() below accounts for the
+  // transmission once instead of waiting on top of an already-blocking write.
+  const int maxChunk    = max(1, min(255, UART_TX_BUFFER / bytesPerRow));
 
   for (int start = 0; start < rows; start += maxChunk) {
     int h = min(rows - start, maxChunk);

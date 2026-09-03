@@ -654,19 +654,6 @@ const char* AP33772S::displayCurrentRange(unsigned int current_max) {
   }
 }
 
-void BinaryStrZeroPad(int Number,char ZeroPadding){
-//ZeroPadding = nth bit, e.g for a 16 bit number nth bit = 15
-signed char i=ZeroPadding;
-
-	while(i>=0){
-	    if((Number & (1<<i)) > 0) Serial.write('1');
-	    else Serial.write('0');
-	    --i;
-	}
-
-        Serial.println();
-}
-
 /**
  * @brief Turn on/off the NMOS switch
  * @param flag 0 or 1 for OFF/ON
