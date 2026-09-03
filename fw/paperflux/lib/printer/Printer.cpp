@@ -12,6 +12,11 @@
 // Rows buffered per strip send — 32 rows × 48 bytes = 1536 bytes
 #define STRIP_HEIGHT       32
 
+// Sanity bounds on the decoded image, and on how many IDAT chunks we index.
+#define PNG_MAX_WIDTH      4096
+#define PNG_MAX_HEIGHT     20000
+#define MAX_IDAT_CHUNKS    16
+
 // ── Thermal printer tuning ────────────────────────────────────────────────────
 // PRINT_BAUD      UART speed — must match printer factory setting (usually 9600)
 // DOT_PRINT_TIME_MS  Time (ms) to wait after each dot row for the print head to
@@ -26,30 +31,68 @@
 #define HEAT_TIME          200  // 2000 µs — noticeably darker than default 1200 µs
 #define HEAT_INTERVAL      40   // 400 µs cool-down (default)
 
+// Largest ticket we accept, and the starting size when the server does not
+// announce a Content-Length (chunked transfer).
+#define PNG_MAX_BYTES     200000
+#define PNG_INITIAL_CAP   16384
+
 // ── Buffer stream ─────────────────────────────────────────────────────────────
 
-class BufStream : public Stream {
+// Accumulates the HTTP body in RAM. With a known Content-Length the buffer is
+// sized once and never grows; without one it starts small and doubles, so a
+// chunked response is no longer a hard failure.
+class BodyBuffer : public Stream {
 public:
-  BufStream(uint8_t* buf, int cap) : _buf(buf), _cap(cap), _len(0) {}
-  size_t write(uint8_t b) override {
-    if (_len >= _cap) return 0;
-    _buf[_len++] = b;
-    return 1;
-  }
+  BodyBuffer(int initialCap, int maxCap)
+    : _buf((uint8_t*)malloc(initialCap)),
+      _cap(_buf ? initialCap : 0), _capLimit(maxCap), _len(0), _failed(_buf == nullptr) {}
+  ~BodyBuffer() { free(_buf); }
+
+  size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* d, size_t n) override {
-    int take = min((int)n, _cap - _len);
-    if (take > 0) { memcpy(_buf + _len, d, take); _len += take; }
-    return (size_t)take;
+    // Returning a short count makes HTTPClient abort the transfer.
+    if (!_reserve(_len + (int)n)) return 0;
+    memcpy(_buf + _len, d, n);
+    _len += (int)n;
+    return n;
   }
   int available() override { return 0; }
   int read()      override { return -1; }
   int peek()      override { return -1; }
   void flush()    override {}
-  int length()    const    { return _len; }
+
+  bool     ok()     const { return !_failed; }
+  int      length() const { return _len; }
+  // Hands the buffer over to the caller, who becomes responsible for free().
+  uint8_t* release()      { uint8_t* b = _buf; _buf = nullptr; _cap = _len = 0; return b; }
+
 private:
+  bool _reserve(int need) {
+    if (_failed) return false;
+    if (need <= _cap) return true;
+    if (need > _capLimit) {
+      Log::error("PRINT", "Body exceeds %d bytes — aborting", _capLimit);
+      _failed = true;
+      return false;
+    }
+    int cap = _cap ? _cap : PNG_INITIAL_CAP;
+    while (cap < need) cap = (cap > _capLimit / 2) ? _capLimit : cap * 2;
+    uint8_t* grown = (uint8_t*)realloc(_buf, cap);
+    if (!grown) {
+      Log::error("PRINT", "OOM growing body to %d  Heap: %u", cap, ESP.getFreeHeap());
+      _failed = true;
+      return false;
+    }
+    _buf = grown;
+    _cap = cap;
+    return true;
+  }
+
   uint8_t* _buf;
   int      _cap;
+  int      _capLimit;
   int      _len;
+  bool     _failed;
 };
 
 // ── Minimal PNG decoder ───────────────────────────────────────────────────────
@@ -114,29 +157,47 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   }
 
   // Parse PNG chunks — all pointers into pngBuf (valid until pngBuf is freed below)
-  int width=0, height=0, bitDepth=0;
+  int width=0, height=0, bitDepth=0, colorType=-1, interlace=0;
   uint8_t pal[2][3] = {{0,0,0},{255,255,255}};
-  const uint8_t* idatPtrs[8];
-  int            idatLens[8];
+  const uint8_t* idatPtrs[MAX_IDAT_CHUNKS];
+  int            idatLens[MAX_IDAT_CHUNKS];
   int            numIdat = 0, totalIdatLen = 0;
+  bool           idatOverflow = false;
 
   int pos = 8;
   while (pos + 12 <= pngLen) {
-    int clen = _u32be(pngBuf + pos);
-    if (pos + 8 + clen + 4 > pngLen) break;
+    // Chunk length is an unsigned 32-bit field. Bound it against what we
+    // actually downloaded before any signed arithmetic: a value above INT_MAX
+    // used to overflow the range check, and a negative one moved pos backwards
+    // and spun the loop forever.
+    uint32_t clen32 = _u32be(pngBuf + pos);
+    if (clen32 > (uint32_t)(pngLen - pos - 12)) {
+      Log::error("PRINT", "Malformed chunk length %u at offset %d", clen32, pos);
+      break;
+    }
+    int clen = (int)clen32;
+
     const char*    ctype = (const char*)(pngBuf + pos + 4);
     const uint8_t* cdata = pngBuf + pos + 8;
     pos += 8 + clen + 4;
 
     if (!memcmp(ctype, "IHDR", 4) && clen >= 13) {
-      width    = _u32be(cdata);
-      height   = _u32be(cdata + 4);
-      bitDepth = cdata[8];
-      Log::info("PRINT", "Image: %dx%d  bpp=%d", width, height, bitDepth);
+      width     = (int)_u32be(cdata);
+      height    = (int)_u32be(cdata + 4);
+      bitDepth  = cdata[8];
+      colorType = cdata[9];
+      interlace = cdata[12];
+      Log::info("PRINT", "Image: %dx%d  bpp=%d  colorType=%d  interlace=%d",
+                width, height, bitDepth, colorType, interlace);
     } else if (!memcmp(ctype, "PLTE", 4) && clen >= 6) {
       memcpy(pal[0], cdata, 3);
       memcpy(pal[1], cdata + 3, 3);
-    } else if (!memcmp(ctype, "IDAT", 4) && numIdat < 8) {
+    } else if (!memcmp(ctype, "IDAT", 4)) {
+      if (numIdat >= MAX_IDAT_CHUNKS) {
+        // Dropping chunks would silently truncate the DEFLATE stream.
+        idatOverflow = true;
+        break;
+      }
       idatPtrs[numIdat] = cdata;
       idatLens[numIdat] = clen;
       totalIdatLen += clen;
@@ -146,13 +207,37 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
     }
   }
 
+  if (idatOverflow) {
+    Log::error("PRINT", "More than %d IDAT chunks — cannot decode", MAX_IDAT_CHUNKS);
+    free(pngBuf);
+    return false;
+  }
   if (numIdat == 0) {
     Log::error("PRINT", "No IDAT chunk");
     free(pngBuf);
     return false;
   }
+  if (width <= 0 || height <= 0 || width > PNG_MAX_WIDTH || height > PNG_MAX_HEIGHT) {
+    Log::error("PRINT", "Bad or missing IHDR (%dx%d)", width, height);
+    free(pngBuf);
+    return false;
+  }
   if (bitDepth != 1) {
     Log::error("PRINT", "Unsupported bit depth %d (expected 1)", bitDepth);
+    free(pngBuf);
+    return false;
+  }
+  // colorType 0 = grayscale (what the ticket generator emits), 3 = palette.
+  // Both are one sample per pixel, which is what the row unpacking assumes.
+  if (colorType != 0 && colorType != 3) {
+    Log::error("PRINT", "Unsupported color type %d (expected 0 or 3)", colorType);
+    free(pngBuf);
+    return false;
+  }
+  // Adam7 rows are not stored sequentially; decoding one as progressive would
+  // print a scrambled ticket instead of reporting a problem.
+  if (interlace != 0) {
+    Log::error("PRINT", "Interlaced PNG not supported");
     free(pngBuf);
     return false;
   }
@@ -310,36 +395,46 @@ bool Printer::printUrl(const char* url) {
     return false;
   }
 
-  int pngLen = http.getSize();
-  Log::info("PRINT", "Content-Length: %d  Heap: %u", pngLen, ESP.getFreeHeap());
+  // -1 when the response is chunked and no length is announced.
+  int announced = http.getSize();
+  Log::info("PRINT", "Content-Length: %d  Heap: %u", announced, ESP.getFreeHeap());
 
-  if (pngLen <= 0 || pngLen > 200000) {
-    Log::error("PRINT", "Unexpected content-length: %d", pngLen);
+  if (announced > PNG_MAX_BYTES) {
+    Log::error("PRINT", "Ticket too large: %d bytes", announced);
     http.end();
     return false;
   }
 
-  uint8_t* pngBuf = (uint8_t*)malloc(pngLen);
-  if (!pngBuf) {
-    Log::error("PRINT", "Out of memory (%d bytes needed for PNG)", pngLen);
+  {
+    BodyBuffer body(announced > 0 ? announced : PNG_INITIAL_CAP, PNG_MAX_BYTES);
+    if (!body.ok()) {
+      Log::error("PRINT", "Out of memory for PNG buffer  Heap: %u", ESP.getFreeHeap());
+      http.end();
+      return false;
+    }
+
+    http.writeToStream(&body);
     http.end();
-    return false;
+
+    int received = body.length();
+    Log::info("PRINT", "Downloaded %d bytes  Heap: %u", received, ESP.getFreeHeap());
+
+    if (!body.ok()) {
+      Log::error("PRINT", "Download aborted (buffer limit or OOM)");
+      return false;
+    }
+    if (announced > 0 && received < announced) {
+      Log::error("PRINT", "Incomplete download (%d / %d bytes)", received, announced);
+      return false;
+    }
+    if (received < 8) {
+      Log::error("PRINT", "Response too short (%d bytes)", received);
+      return false;
+    }
+
+    // Ownership moves out of BodyBuffer; _printPNG1bpp frees it internally.
+    return _printPNG1bpp(body.release(), received, _printer, _serial);
   }
-
-  BufStream bs(pngBuf, pngLen);
-  http.writeToStream(&bs);
-  http.end();
-  int received = bs.length();
-  Log::info("PRINT", "Downloaded %d / %d bytes  Heap: %u", received, pngLen, ESP.getFreeHeap());
-
-  if (received < pngLen) {
-    Log::error("PRINT", "Incomplete download (%d / %d bytes)", received, pngLen);
-    free(pngBuf);
-    return false;
-  }
-
-  // pngBuf ownership transferred to _printPNG1bpp — it frees it internally.
-  return _printPNG1bpp(pngBuf, received, _printer, _serial);
 }
 
 Adafruit_Thermal& Printer::get() {
