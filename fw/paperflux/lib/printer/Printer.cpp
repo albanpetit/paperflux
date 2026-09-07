@@ -18,10 +18,9 @@
 // bitmap command may push without blocking.
 #define UART_TX_BUFFER     256
 
-// Sanity bounds on the decoded image, and on how many IDAT chunks we index.
+// Sanity bounds on the decoded image.
 #define PNG_MAX_WIDTH      4096
 #define PNG_MAX_HEIGHT     20000
-#define MAX_IDAT_CHUNKS    16
 
 // ── Thermal printer tuning ────────────────────────────────────────────────────
 // PRINT_BAUD      UART speed — must match printer factory setting (usually 9600)
@@ -107,6 +106,32 @@ static uint32_t _u32be(const uint8_t* p) {
   return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
 }
 
+// Walks the chunk list, summing the IDAT payloads and, when dst is non-null,
+// copying them into it. Called twice — once to size the buffer, once to fill
+// it — so the number of IDAT chunks never has to be guessed in advance. A
+// malformed length stops the walk, matching what the metadata pass does with
+// the chunks it managed to read.
+static int _collectIdat(const uint8_t* png, int pngLen, uint8_t* dst) {
+  int total = 0;
+  int pos   = 8;
+
+  while (pos + 12 <= pngLen) {
+    uint32_t clen32 = _u32be(png + pos);
+    if (clen32 > (uint32_t)(pngLen - pos - 12)) break;
+    int clen = (int)clen32;
+
+    const char* ctype = (const char*)(png + pos + 4);
+    if (!memcmp(ctype, "IDAT", 4)) {
+      if (dst) memcpy(dst + total, png + pos + 8, clen);
+      total += clen;
+    } else if (!memcmp(ctype, "IEND", 4)) {
+      break;
+    }
+    pos += 8 + clen + 4;
+  }
+  return total;
+}
+
 // Apply PNG row filter in-place. prev = previous reconstructed row (zeros for row 0).
 static void _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n) {
   switch (f) {
@@ -168,10 +193,6 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   // Parse PNG chunks — all pointers into pngBuf (valid until pngBuf is freed below)
   int width=0, height=0, bitDepth=0, colorType=-1, interlace=0;
   uint8_t pal[2][3] = {{0,0,0},{255,255,255}};
-  const uint8_t* idatPtrs[MAX_IDAT_CHUNKS];
-  int            idatLens[MAX_IDAT_CHUNKS];
-  int            numIdat = 0, totalIdatLen = 0;
-  bool           idatOverflow = false;
 
   int pos = 8;
   while (pos + 12 <= pngLen) {
@@ -201,31 +222,11 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
     } else if (!memcmp(ctype, "PLTE", 4) && clen >= 6) {
       memcpy(pal[0], cdata, 3);
       memcpy(pal[1], cdata + 3, 3);
-    } else if (!memcmp(ctype, "IDAT", 4)) {
-      if (numIdat >= MAX_IDAT_CHUNKS) {
-        // Dropping chunks would silently truncate the DEFLATE stream.
-        idatOverflow = true;
-        break;
-      }
-      idatPtrs[numIdat] = cdata;
-      idatLens[numIdat] = clen;
-      totalIdatLen += clen;
-      numIdat++;
     } else if (!memcmp(ctype, "IEND", 4)) {
       break;
     }
   }
 
-  if (idatOverflow) {
-    Log::error("PRINT", "More than %d IDAT chunks — cannot decode", MAX_IDAT_CHUNKS);
-    free(pngBuf);
-    return false;
-  }
-  if (numIdat == 0) {
-    Log::error("PRINT", "No IDAT chunk");
-    free(pngBuf);
-    return false;
-  }
   if (width <= 0 || height <= 0 || width > PNG_MAX_WIDTH || height > PNG_MAX_HEIGHT) {
     Log::error("PRINT", "Bad or missing IHDR (%dx%d)", width, height);
     free(pngBuf);
@@ -260,21 +261,20 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
 
   // Copy all IDAT data into a standalone buffer so pngBuf can be freed.
   // We always copy (even for single-chunk IDAT) to allow the early free below.
+  int totalIdatLen = _collectIdat(pngBuf, pngLen, nullptr);
+  if (totalIdatLen <= 0) {
+    Log::error("PRINT", "No IDAT chunk");
+    free(pngBuf);
+    return false;
+  }
   uint8_t* idatBuf = (uint8_t*)malloc(totalIdatLen);
   if (!idatBuf) {
     Log::error("PRINT", "OOM (idat %d bytes)  Heap: %u", totalIdatLen, ESP.getFreeHeap());
     free(pngBuf);
     return false;
   }
-  {
-    int off = 0;
-    for (int i = 0; i < numIdat; i++) {
-      memcpy(idatBuf + off, idatPtrs[i], idatLens[i]);
-      off += idatLens[i];
-    }
-  }
-  Log::info("PRINT", "IDAT: %d bytes (%d chunks)  Heap: %u",
-            totalIdatLen, numIdat, ESP.getFreeHeap());
+  _collectIdat(pngBuf, pngLen, idatBuf);
+  Log::info("PRINT", "IDAT: %d bytes  Heap: %u", totalIdatLen, ESP.getFreeHeap());
 
   // Free the full PNG buffer now — idatBuf has everything we need for decompression.
   // This makes enough contiguous heap available for the large output buffer below.
