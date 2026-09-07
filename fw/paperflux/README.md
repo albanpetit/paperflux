@@ -24,7 +24,12 @@ ESP32-C3.
 - Reconnect WiFi if the link dropped
 - Retry the NTP sync if it has never succeeded (nothing prints until the clock is
   trustworthy)
-- If the interval has elapsed, fetch the ticket and print it
+- If the interval has elapsed, check that PD power is up — renegotiating if
+  needed — then fetch the ticket and print it
+
+A ticket that fails to print stays due; it is retried after 1, 2, 4 … up to 60
+minutes rather than on every tick, because a failure occurring mid-image would
+otherwise waste a length of paper every minute.
 
 The print job runs in a dedicated FreeRTOS task with a 48 KB stack, because the
 mbedTLS handshake needs far more than the 8 KB the Arduino loop task provides.
@@ -123,8 +128,12 @@ reprint on a board that already has, erase the flash (see
 ### 4. TLS root certificates
 
 [lib/printer/RootCA.h](lib/printer/RootCA.h) pins the roots trusted for the ticket
-endpoint — GTS Root R4 and ISRG Root X1, the two issuers Cloudflare Universal SSL
-uses. The certificate is verified, not blindly accepted.
+endpoint. The certificate is verified, not blindly accepted.
+
+Cloudflare Universal SSL issues from Google Trust Services or Let's Encrypt, and
+each signs from a different root depending on the algorithm — Cloudflare picks the
+intermediate, so all four are pinned (GTS Root R4 and R1, ISRG Root X1 and X2),
+plus the GlobalSign root that cross-signs GTS Root R1.
 
 If the log shows `Connection failed (-1)` and the network is otherwise fine, the
 issuing CA has probably rotated. Inspect the chain and regenerate the bundle:
@@ -280,7 +289,10 @@ pio run --target upload
 | `[PRINT ] EE  Clock not set` | NTP has not synced yet; the certificate cannot be validated without a valid clock |
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
+| `[PRINT ] EE  Transfer failed` | The connection dropped mid-body; the partial ticket is discarded rather than printed |
 | `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
+| `[MAIN  ] EE  No USB-PD power` | Renegotiation failed, so the printer has no VOUT; the ticket is held, not marked as printed |
+| `[SCHED ] EE  NVS write failed` | Flash wear or a full NVS partition — the schedule is held in RAM and a reboot will reprint |
 | Nothing prints, no error | Interval not elapsed; the log line `Next print in …` shows the remaining time |
 | Faint or streaky output | Tune `HEAT_TIME` / `DOT_PRINT_TIME_MS` — see [Printer tuning](#5-printer-tuning) |
 
