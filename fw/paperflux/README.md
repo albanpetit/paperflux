@@ -1,0 +1,310 @@
+# Paperflux — Main Firmware
+
+Main firmware for the Paperflux thermal ticket printer. It negotiates USB-C Power
+Delivery, joins a WiFi network, fetches a PNG ticket over HTTPS and prints it on a
+58 mm thermal printer — once per week by default.
+
+Built with [PlatformIO](https://platformio.org/) on the Arduino framework for the
+ESP32-C3.
+
+---
+
+## What it does
+
+**Boot** ([src/main.cpp](src/main.cpp)):
+
+1. Negotiate USB-C PD power — 9 V @ 2 A preferred, 5 V @ 2 A fallback
+2. Connect to WiFi, retrying every 60 s until it succeeds
+3. Initialise the thermal printer (UART1 @ 9600 baud)
+4. Sync the clock over NTP — required before any HTTPS fetch, since the TLS
+   handshake validates the certificate against the system time
+
+**Loop** (one tick per minute):
+
+- Reconnect WiFi if the link dropped
+- Retry the NTP sync if it has never succeeded (nothing prints until the clock is
+  trustworthy)
+- If the interval has elapsed, fetch the ticket and print it
+
+The print job runs in a dedicated FreeRTOS task with a 48 KB stack, because the
+mbedTLS handshake needs far more than the 8 KB the Arduino loop task provides.
+
+The date of the last successful print is stored in NVS flash, so a reset or a power
+cycle never causes a reprint — only a genuinely elapsed interval does.
+
+---
+
+## Hardware
+
+| Component | Details |
+|---|---|
+| MCU | SparkFun Pro Micro ESP32-C3 (4 MB flash, native USB) |
+| USB-C PD sink | AP33772S — I²C @ `0x52`, default `Wire` pins |
+| Thermal printer | Adafruit-compatible, 58 mm / 384 px — UART1, RX = GPIO10, TX = GPIO4 @ 9600 baud |
+
+A USB-C **data** cable is required for flashing — many bundled cables are
+charge-only and the board will simply not enumerate.
+
+---
+
+## Requirements
+
+PlatformIO Core (CLI) or the PlatformIO VSCode extension:
+
+```bash
+# CLI, via pip
+pip install -U platformio
+
+# or via Homebrew
+brew install platformio
+```
+
+The toolchain, the ESP32 platform and the libraries listed in
+[platformio.ini](platformio.ini) are downloaded automatically on the first build.
+
+Dependencies pulled from the registry:
+
+- `adafruit/Adafruit Thermal Printer Library @ ^1.4.1`
+- `nodaoli/ArduinoUZlib @ ^1.0.2` — software DEFLATE for the PNG decoder
+
+---
+
+## Configuration
+
+### 1. WiFi credentials (required)
+
+Credentials live in a gitignored header. Copy the example and fill it in:
+
+```bash
+cp src/wifi-credentials-example.h src/wifi-credentials.h
+```
+
+```cpp
+// src/wifi-credentials.h
+#pragma once
+
+const char* ssid     = "my-network";
+const char* password = "my-password";
+```
+
+[src/wifi-credentials.h](src/wifi-credentials.h) is listed in
+[.gitignore](.gitignore) and will never be committed. The build fails with
+`fatal error: wifi-credentials.h: No such file or directory` if the file is
+missing.
+
+Only 2.4 GHz networks are supported — the ESP32-C3 has no 5 GHz radio. The
+credentials are compiled into the image and stored in plain text in flash, so
+treat a flashed board as holding the password.
+
+### 2. Ticket URL
+
+Set in [src/main.cpp](src/main.cpp#L33):
+
+```cpp
+#define TICKET_URL "https://paperflux.albanpetit.com/ticket/albanpetit"
+```
+
+The endpoint must return a **1-bit PNG**, grayscale (color type 0) or paletted
+(color type 3), non-interlaced, at most 200 KB. Anything wider than 384 px is
+cropped to the printable width. This is exactly what the [web](../../web/) service
+emits.
+
+### 3. Print interval
+
+```cpp
+Scheduler scheduler(SCHED_WEEKS(1));
+// also: SCHED_DAYS(n), SCHED_HOURS(n), SCHED_MINUTES(n), SCHED_SECONDS(n)
+```
+
+On a board that has never printed, the first tick fires immediately. To force a
+reprint on a board that already has, erase the flash (see
+[Resetting the schedule](#resetting-the-schedule)).
+
+### 4. TLS root certificates
+
+[lib/printer/RootCA.h](lib/printer/RootCA.h) pins the roots trusted for the ticket
+endpoint — GTS Root R4 and ISRG Root X1, the two issuers Cloudflare Universal SSL
+uses. The certificate is verified, not blindly accepted.
+
+If the log shows `Connection failed (-1)` and the network is otherwise fine, the
+issuing CA has probably rotated. Inspect the chain and regenerate the bundle:
+
+```bash
+openssl s_client -connect paperflux.albanpetit.com:443 -showcerts
+```
+
+### 5. Printer tuning
+
+Top of [lib/printer/Printer.cpp](lib/printer/Printer.cpp#L34) — adjust if the print
+comes out too faint or too slow:
+
+| Macro | Default | Effect |
+|---|---|---|
+| `HEAT_TIME` | `200` (2000 µs) | Higher = darker, slower, more heat |
+| `HEAT_INTERVAL` | `40` (400 µs) | Cool-down between pulses |
+| `DOT_PRINT_TIME_MS` | `20` | Wait per dot row — too low leaves white streaks |
+| `PRINT_BAUD` | `9600` | Must match the printer's factory setting |
+
+---
+
+## Build
+
+```bash
+pio run
+```
+
+`make` does the same. The build is incremental; `pio run --target clean` starts over.
+
+---
+
+## Flashing
+
+### Standard flow
+
+```bash
+pio run --target upload
+```
+
+or, with the Makefile:
+
+```bash
+make upload
+```
+
+PlatformIO auto-detects the serial port, resets the board into the bootloader over
+DTR/RTS and uploads at 921600 baud.
+
+### Selecting the port explicitly
+
+Auto-detection picks the wrong device when several USB serial adapters are
+connected. List the candidates and pass the right one:
+
+```bash
+pio device list                      # or: ls /dev/cu.usb*   (macOS)
+pio run --target upload --upload-port /dev/cu.usbmodem101
+```
+
+On Linux the port is usually `/dev/ttyACM0`, and your user must be in the
+`dialout` group. On Windows it is a `COMx` port.
+
+To make it permanent, add to [platformio.ini](platformio.ini):
+
+```ini
+upload_port = /dev/cu.usbmodem101
+monitor_port = /dev/cu.usbmodem101
+```
+
+### Manual bootloader mode
+
+If the auto-reset fails (`Failed to connect to ESP32-C3`, or the port vanishes
+mid-upload — common with native-USB boards), force the ROM bootloader by hand:
+
+1. Hold **BOOT**
+2. Tap **RESET**
+3. Release **BOOT**
+4. Run the upload — the port may have changed name, so re-check `pio device list`
+
+Press **RESET** afterwards to leave the bootloader and start the firmware.
+
+### From VSCode
+
+With the PlatformIO extension installed, the status bar carries ✓ (build),
+→ (upload) and 🔌 (monitor). Same actions as the CLI.
+
+### With esptool directly
+
+Useful for flashing a prebuilt image on a machine without PlatformIO:
+
+```bash
+esptool.py --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 \
+  write_flash -z --flash_mode qio --flash_freq 80m --flash_size 4MB \
+  0x0     .pio/build/sparkfun_pro_micro_esp32c3/bootloader.bin \
+  0x8000  .pio/build/sparkfun_pro_micro_esp32c3/partitions.bin \
+  0x10000 .pio/build/sparkfun_pro_micro_esp32c3/firmware.bin
+```
+
+`pio run --target upload -v` prints the exact command PlatformIO uses, offsets
+included — trust that over the snippet above if the partition layout ever changes.
+
+---
+
+## Serial monitor
+
+```bash
+pio device monitor        # or: make monitor
+```
+
+**115200 baud** — the USB console. The `9600` that appears in the source is the
+thermal printer's UART, not this one.
+
+Logs are tagged and levelled by [lib/logger/Log.h](lib/logger/Log.h) —
+`..` info, `OK` success, `WW` warning, `EE` error:
+
+```
+[USB-PD] OK  Voltage OK (9V)
+[WIFI  ] OK  IP=192.168.1.42  RSSI=-58dBm
+[PRINT ] OK  Printer ready
+[NTP   ] OK  2026-09-03 20:11:04 UTC
+[SCHED ] ..  Next print in 6d 4h 12m
+```
+
+Lines from the print task and from the loop are serialised behind a mutex, so
+they never interleave mid-message.
+
+Because the board uses native USB CDC, the port disappears on every reset and the
+monitor drops with it — reopen it after a reset, and expect the first log lines to
+be missed if you attach late.
+
+---
+
+## Resetting the schedule
+
+The last print date is persisted in the `scheduler` NVS namespace. Wiping the flash
+clears it, so the next boot prints immediately:
+
+```bash
+pio run --target erase        # erases the whole flash, firmware included
+pio run --target upload
+```
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `fatal error: wifi-credentials.h` | The credentials header was never created — see [Configuration](#1-wifi-credentials-required) |
+| `Failed to connect to ESP32-C3` | Charge-only cable, wrong port, or auto-reset failed — use manual bootloader mode |
+| `[WIFI  ] EE  Connection timeout` | Wrong credentials, or a 5 GHz-only network |
+| `[NTP   ] EE  Sync timeout` | No outbound UDP/123 — the firmware retries every tick and holds the print until the clock is valid |
+| `[PRINT ] EE  Clock not set` | NTP has not synced yet; the certificate cannot be validated without a valid clock |
+| `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
+| `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
+| `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
+| Nothing prints, no error | Interval not elapsed; the log line `Next print in …` shows the remaining time |
+| Faint or streaky output | Tune `HEAT_TIME` / `DOT_PRINT_TIME_MS` — see [Printer tuning](#5-printer-tuning) |
+
+---
+
+## Project layout
+
+```
+paperflux/
+├── platformio.ini              # board, framework, dependencies, baud rates
+├── Makefile                    # thin wrapper: all / upload / clean / monitor
+├── src/
+│   ├── main.cpp                # ticket URL, schedule, boot & loop
+│   ├── wifi-credentials.h      # gitignored — your credentials
+│   └── wifi-credentials-example.h
+└── lib/
+    ├── usb-pd/                 # AP33772S I²C driver + UsbPD negotiation wrapper
+    ├── network/                # NetworkHelper — connect, retry, link check
+    ├── printer/                # Printer — HTTPS fetch, PNG decode, bitmap output
+    │   └── RootCA.h            # pinned TLS roots for the ticket endpoint
+    ├── scheduler/              # Scheduler — NTP time + NVS-persisted interval
+    └── logger/                 # Log — tagged, levelled serial logger
+```
+
+The other firmware projects in [fw/](../) (`usb-pd-test`, `printer-test`,
+`network-test`) are standalone bring-up sketches for each subsystem — see
+[fw/README.md](../README.md).
