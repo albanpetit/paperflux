@@ -2,7 +2,7 @@
 #include <Log.h>
 
 Scheduler::Scheduler(unsigned long intervalSeconds)
-  : _intervalSeconds(intervalSeconds), _ntpSynced(false)
+  : _intervalSeconds(intervalSeconds), _ntpSynced(false), _lastPrintRAM(0)
 {}
 
 bool Scheduler::begin() {
@@ -68,12 +68,19 @@ void Scheduler::markDone() {
   time_t now;
   time(&now);
 
+  // Recorded before the NVS write and kept whatever it does. isDue() reads the
+  // stored date back, so leaving it stale on a failed write made the ticket due
+  // again on the very next tick and reprinted it every minute.
+  _lastPrintRAM = (int64_t)now;
+
   if (!_prefs.begin("scheduler", false)) {
-    Log::error("SCHED", "Cannot open NVS — next boot may reprint");
-    return;
+    Log::error("SCHED", "Cannot open NVS — schedule kept in RAM, a reboot will reprint");
+  } else {
+    size_t written = _prefs.putLong64("lastPrint", (int64_t)now);
+    _prefs.end();
+    if (written == 0)
+      Log::error("SCHED", "NVS write failed — schedule kept in RAM, a reboot will reprint");
   }
-  _prefs.putLong64("lastPrint", (int64_t)now);
-  _prefs.end();
 
   char tbuf[32];
   _formatRemaining(_intervalSeconds, tbuf, sizeof(tbuf));
@@ -106,11 +113,14 @@ void Scheduler::_formatRemaining(unsigned long s, char* buf, size_t len) {
   _append(buf, len, off, "%lum", m);
 }
 
-// Opens the namespace read-only; returns 0 when it does not exist yet
-// (first boot) instead of letting Preferences log an error.
+// Opens the namespace read-only; a missing namespace (first boot) reads as 0
+// instead of letting Preferences log an error. The RAM copy wins when it is
+// more recent, which is the case exactly when the last NVS write failed.
 int64_t Scheduler::_loadLastPrint() {
-  if (!_prefs.begin("scheduler", true)) return 0;
-  int64_t v = _prefs.getLong64("lastPrint", 0);
-  _prefs.end();
-  return v;
+  int64_t stored = 0;
+  if (_prefs.begin("scheduler", true)) {
+    stored = _prefs.getLong64("lastPrint", 0);
+    _prefs.end();
+  }
+  return stored > _lastPrintRAM ? stored : _lastPrintRAM;
 }
