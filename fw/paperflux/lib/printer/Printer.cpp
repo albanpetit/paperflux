@@ -438,7 +438,7 @@ bool Printer::printUrl(const char* url) {
       return false;
     }
 
-    http.writeToStream(&body);
+    int written = http.writeToStream(&body);
     http.end();
 
     int received = body.length();
@@ -446,6 +446,14 @@ bool Printer::printUrl(const char* url) {
 
     if (!body.ok()) {
       Log::error("PRINT", "Download aborted (buffer limit or OOM)");
+      return false;
+    }
+    // Negative return = HTTPC_ERROR_*: the transfer was cut short. A chunked
+    // response announces no length, so this is the only signal that the body is
+    // partial — without it a truncated ticket went to the decoder and came out
+    // half printed.
+    if (written < 0) {
+      Log::error("PRINT", "Transfer failed (%d) after %d bytes", written, received);
       return false;
     }
     if (announced > 0 && received < announced) {
