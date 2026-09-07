@@ -99,10 +99,17 @@ void loop() {
   if (!scheduler.isSynced()) {
     scheduler.begin(); // isDue() stays false until the clock is trustworthy
   } else if (scheduler.isDue()) {
-    if (printJob())
+    // A failed negotiation leaves the PD output disabled, so the printer has no
+    // VOUT: printUrl() would push bytes into a dead UART, report success, and
+    // markDone() would record a ticket that never came out. Renegotiate first,
+    // and hold the ticket rather than lose it if there is still no power.
+    if (!pd.isReady() && !pd.begin()) {
+      Log::error("MAIN", "No USB-PD power — holding the ticket");
+    } else if (printJob()) {
       scheduler.markDone();
-    else
+    } else {
       Log::error("MAIN", "Print failed — retrying on next tick");
+    }
   }
 
   delay(LOOP_TICK_MS);
