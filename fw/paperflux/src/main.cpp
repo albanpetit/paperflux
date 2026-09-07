@@ -73,6 +73,22 @@ bool printJob() {
   return arg.ok;
 }
 
+// ── Retry policy ─────────────────────────────────────────────────────────────
+// A failure that happens after rows have been sent wastes paper, so a failed
+// attempt is not retried on every tick. Wait 1, 2, 4 … up to MAX_RETRY_TICKS
+// ticks (one tick = LOOP_TICK_MS = one minute) and reset once a ticket prints.
+
+#define MAX_RETRY_TICKS 60  // one hour between attempts at worst
+
+static int _retryTicks    = 0;  // ticks left before the next attempt
+static int _retryInterval = 0;  // ticks to wait after the next failure
+
+static void _holdTicket(const char* why) {
+  _retryInterval = _retryInterval ? min(_retryInterval * 2, MAX_RETRY_TICKS) : 1;
+  _retryTicks    = _retryInterval;
+  Log::error("MAIN", "%s — next attempt in %dmin", why, _retryTicks);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 void setup() {
@@ -99,16 +115,19 @@ void loop() {
   if (!scheduler.isSynced()) {
     scheduler.begin(); // isDue() stays false until the clock is trustworthy
   } else if (scheduler.isDue()) {
+    if (_retryTicks > 0) {
+      _retryTicks--;
     // A failed negotiation leaves the PD output disabled, so the printer has no
     // VOUT: printUrl() would push bytes into a dead UART, report success, and
     // markDone() would record a ticket that never came out. Renegotiate first,
     // and hold the ticket rather than lose it if there is still no power.
-    if (!pd.isReady() && !pd.begin()) {
-      Log::error("MAIN", "No USB-PD power — holding the ticket");
+    } else if (!pd.isReady() && !pd.begin()) {
+      _holdTicket("No USB-PD power");
     } else if (printJob()) {
       scheduler.markDone();
+      _retryInterval = _retryTicks = 0;
     } else {
-      Log::error("MAIN", "Print failed — retrying on next tick");
+      _holdTicket("Print failed");
     }
   }
 
