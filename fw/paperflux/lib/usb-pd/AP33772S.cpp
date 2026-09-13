@@ -578,6 +578,11 @@ const char* AP33772S::displayEPRVoltageMin(unsigned int voltage_min) {
  * @brief take in current in mA unit
  * @return value from 0 to 15
  * @return -1 if there is an error
+ *
+ * CURRENT_SEL is the 4-bit field of PD_REQMSG (user guide, table "PD_REQMSG"):
+ *   0: 1.00A  1: 1.25A  ...  14: 4.50A  15: 5.00A or maximum current
+ * The step is 250mA from code 1 to 14 — there is no 4.75A code, 15 jumps
+ * straight to 5A.
  */
 int AP33772S::currentMap(int current)
 {
@@ -586,13 +591,22 @@ int AP33772S::currentMap(int current)
       return -1; // Return -1 for invalid inputs
   }
 
+  // Code 15 is the only encoding for 5A.
+  if (current >= 5000) {
+      return 15;
+  }
+
   // If value is below 1250, return 0
   if (current < 1250) {
       return 0;
   }
 
-  // Calculate the result for ranges above 1250
-  return ((current - 1250) / 250) + 1;
+  // Calculate the result for ranges above 1250. The result must stay inside
+  // the 4-bit field: 5000mA used to compute 16, which overflowed CURRENT_SEL
+  // and silently requested 1A. Anything between 4.50A and 5A has no code of
+  // its own, so it rounds down rather than over-requesting 5A.
+  int code = ((current - 1250) / 250) + 1;
+  return code > 14 ? 14 : code;
 }
 
 /**
