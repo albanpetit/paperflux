@@ -106,6 +106,15 @@ static uint32_t _u32be(const uint8_t* p) {
   return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
 }
 
+// A PNG always ends with a zero-length IEND chunk: 4 length bytes, the type,
+// then the CRC. Its presence is the only proof of completeness that does not
+// depend on the transport — an identity-encoded response with no
+// Content-Length is delimited by the connection closing, and HTTPClient
+// reports no error when that close lands in the middle of the body.
+static bool _hasIENDTrailer(const uint8_t* buf, int len) {
+  return len >= 12 && memcmp(buf + len - 8, "IEND", 4) == 0;
+}
+
 // Walks the chunk list, summing the IDAT payloads and, when dst is non-null,
 // copying them into it. Called twice — once to size the buffer, once to fill
 // it — so the number of IDAT chunks never has to be guessed in advance. A
@@ -470,7 +479,15 @@ bool Printer::printUrl(const char* url) {
     }
 
     // Ownership moves out of BodyBuffer; _printPNG1bpp frees it internally.
-    return _printPNG1bpp(body.release(), received, _printer, _serial);
+    uint8_t* png = body.release();
+
+    if (!_hasIENDTrailer(png, received)) {
+      Log::error("PRINT", "Truncated download: no IEND trailer in %d bytes", received);
+      free(png);
+      return false;
+    }
+
+    return _printPNG1bpp(png, received, _printer, _serial);
   }
 }
 
