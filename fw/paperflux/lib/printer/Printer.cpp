@@ -428,6 +428,11 @@ bool Printer::printUrl(const char* url) {
     Log::error("PRINT", "Malformed URL: %s", url);
     return false;
   }
+  // HTTPClient keeps the socket open for reuse by default, so end() below would
+  // leave the whole mbedTLS session — tens of KB, the parsed CA bundle included
+  // — allocated for the minutes the print takes, on top of the decoder buffers.
+  // We fetch one ticket a week, so there is nothing to reuse.
+  http.setReuse(false);
   int code = http.GET();
 
   if (code != HTTP_CODE_OK) {
