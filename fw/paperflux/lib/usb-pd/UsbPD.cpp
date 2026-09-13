@@ -4,6 +4,11 @@
 // VBUS is accepted as "on target" within this margin of the negotiated voltage.
 #define VOLTAGE_TOLERANCE_MV 500
 
+// readVoltage() returns -1 on a NACK or a short read, which says nothing about
+// the supply. Give the bus this many extra tries before concluding the output
+// is gone, since concluding it costs a full renegotiation.
+#define VBUS_READ_RETRIES 2
+
 UsbPD::UsbPD(std::initializer_list<PDORequest> targets)
   : _numTargets(0), _targetVoltage(0), _ready(false)
 {
@@ -72,8 +77,25 @@ bool UsbPD::begin() {
 bool UsbPD::isPowered() {
   if (!_ready) return false;
 
-  int vmeas = _controller.readVoltage();
-  if (vmeas >= 0 && abs(vmeas - _targetVoltage) <= VOLTAGE_TOLERANCE_MV)
+  int vmeas = -1;
+  for (int attempt = 0; attempt <= VBUS_READ_RETRIES; attempt++) {
+    vmeas = _controller.readVoltage();
+    if (vmeas >= 0) break;
+    // A failed read is a bus problem, not a power problem: retry rather than
+    // tear down a working negotiation over one NACK.
+    Log::warn("USB-PD", "VBUS read failed (attempt %d)", attempt + 1);
+    delay(10);
+  }
+
+  if (vmeas < 0) {
+    // Still no answer from the controller. Renegotiating starts by probing it
+    // again, which is the right move when the whole I2C link is down.
+    Log::error("USB-PD", "PD controller unreachable — assuming power is gone");
+    _ready = false;
+    return false;
+  }
+
+  if (abs(vmeas - _targetVoltage) <= VOLTAGE_TOLERANCE_MV)
     return true;
 
   // Drop the flag so the next begin() renegotiates from scratch instead of
