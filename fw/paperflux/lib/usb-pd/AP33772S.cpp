@@ -648,7 +648,7 @@ int AP33772S::findFixedPDO(int targetVoltageMV, int minCurrentMA)
 
 const char* AP33772S::displayCurrentRange(unsigned int current_max) {
   switch (current_max) {
-    case 0:  return "<1.25A";
+    case 0:  return "1.00A";
     case 1:  return "1.25A";
     case 2:  return "1.50A";
     case 3:  return "1.75A";
@@ -663,7 +663,7 @@ const char* AP33772S::displayCurrentRange(unsigned int current_max) {
     case 12: return "4.00A";
     case 13: return "4.25A";
     case 14: return "4.50A";
-    case 15: return ">5.00A";
+    case 15: return "5.00A";
     default: return "?A";
   }
 }
