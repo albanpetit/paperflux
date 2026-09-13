@@ -14,8 +14,11 @@
 // Rows buffered per strip send — 32 rows × 48 bytes = 1536 bytes
 #define STRIP_HEIGHT       32
 
-// Size of the HardwareSerial TX ring buffer, which bounds how much a single
-// bitmap command may push without blocking.
+// TX ring buffer installed on the UART by Printer::begin(). HardwareSerial
+// allocates none by default (_txBufferSize is 0), which made write() block
+// until the FIFO drained and the delay() in _sendStrip count the transmission
+// a second time — roughly twice the intended print time. It also bounds how
+// much a single bitmap command may push without blocking.
 #define UART_TX_BUFFER     256
 
 // Sanity bounds on the decoded image.
@@ -166,9 +169,10 @@ static void _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n)
 // starves the FreeRTOS idle task, triggering the Task Watchdog Timer (TWDT).
 static void _sendStrip(HardwareSerial& serial, int printW, int rows, const uint8_t* strip) {
   const int bytesPerRow = (printW + 7) / 8;
-  // UART_TX_BUFFER is the driver's TX ring size: capping a chunk at command +
-  // payload keeps write() from blocking, so the delay() below accounts for the
-  // transmission once instead of waiting on top of an already-blocking write.
+  // UART_TX_BUFFER is the TX ring size set in Printer::begin(): capping a chunk
+  // at command + payload keeps write() from blocking, so the delay() below
+  // accounts for the transmission once instead of waiting on top of an
+  // already-blocking write.
   const int maxChunk    = max(1, min(255, UART_TX_BUFFER / bytesPerRow));
 
   for (int start = 0; start < rows; start += maxChunk) {
@@ -390,6 +394,9 @@ Printer::Printer()
 {}
 
 void Printer::begin() {
+  // Must precede begin(): the driver refuses to resize the ring once the UART
+  // is running, and without the ring every write() blocks on the 128-byte FIFO.
+  _serial.setTxBufferSize(UART_TX_BUFFER);
   _serial.begin(PRINT_BAUD, SERIAL_8N1, 10, 4); // RX=GPIO10, TX=GPIO4
   configure();
   Log::ok("PRINT", "Printer ready");
