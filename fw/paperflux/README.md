@@ -34,8 +34,10 @@ A ticket that fails to print stays due; it is retried after 1, 2, 4 … up to 60
 minutes rather than on every tick, because a failure occurring mid-image would
 otherwise waste a length of paper every minute.
 
-The print job runs in a dedicated FreeRTOS task with a 48 KB stack, because the
+The print job runs in a dedicated FreeRTOS task with a 64 KB stack, because the
 mbedTLS handshake needs far more than the 8 KB the Arduino loop task provides.
+The stack is a static buffer, so it cannot fail to allocate after a long uptime,
+and each run reports how much of it was actually used.
 
 The date of the last successful print is stored in NVS flash, so a reset or a power
 cycle never causes a reprint — only a genuinely elapsed interval does.
@@ -272,6 +274,27 @@ they never interleave mid-message.
 Because the board uses native USB CDC, the port disappears on every reset and the
 monitor drops with it — reopen it after a reset, and expect the first log lines to
 be missed if you attach late.
+
+---
+
+## Reading back a print you could not watch
+
+The single USB-C connector carries both the PD contract and the USB console, so
+a ticket that needs a bench supply cannot be observed over serial — printing and
+watching are mutually exclusive on this hardware.
+
+Every attempt therefore records itself in NVS, and the next boot replays it:
+
+```
+[MAIN  ] ..  Boot — last reset: power-on
+[PRINT ] ..  Last attempt, 2026-09-13 16:10:02 UTC: printed after 271s
+[PRINT ] ..    stack 46224 of 65536 bytes used, 19312 free
+[PRINT ] ..    lowest free heap that boot: 38104 bytes
+```
+
+Print on the external supply, then plug the board into a laptop and open the
+monitor. The three numbers that matter — how much stack the TLS handshake
+really needed, how low the heap went, how long the ticket took — are all there.
 
 ---
 
