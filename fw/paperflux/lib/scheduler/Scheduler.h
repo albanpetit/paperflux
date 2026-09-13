@@ -36,8 +36,10 @@ private:
   unsigned long _intervalSeconds;
   bool _ntpSynced;
   // Last print date as held in RAM. NVS stays the record that survives a
-  // reboot; this one keeps the schedule honest when writing to it fails.
+  // reboot; this one keeps the schedule honest when writing to it fails, and
+  // spares a flash read on every tick once _nvsLoaded is set.
   int64_t _lastPrintRAM;
+  bool    _nvsLoaded;
   Preferences _prefs;
 
   int64_t _loadLastPrint();

@@ -2,7 +2,8 @@
 #include <Log.h>
 
 Scheduler::Scheduler(unsigned long intervalSeconds)
-  : _intervalSeconds(intervalSeconds), _ntpSynced(false), _lastPrintRAM(0)
+  : _intervalSeconds(intervalSeconds), _ntpSynced(false), _lastPrintRAM(0),
+    _nvsLoaded(false)
 {}
 
 bool Scheduler::begin() {
@@ -113,14 +114,21 @@ void Scheduler::_formatRemaining(unsigned long s, char* buf, size_t len) {
   _append(buf, len, off, "%lum", m);
 }
 
-// Opens the namespace read-only; a missing namespace (first boot) reads as 0
-// instead of letting Preferences log an error. The RAM copy wins when it is
-// more recent, which is the case exactly when the last NVS write failed.
+// Reads the stored date once and keeps it in RAM afterwards. isDue() runs every
+// tick, and nothing outside this class ever writes the key, so re-opening the
+// namespace each minute only bought flash reads. A failed open is not cached,
+// so it is retried on the next call. The RAM copy wins when it is more recent,
+// which is the case exactly when the last NVS write failed.
 int64_t Scheduler::_loadLastPrint() {
-  int64_t stored = 0;
-  if (_prefs.begin("scheduler", true)) {
-    stored = _prefs.getLong64("lastPrint", 0);
-    _prefs.end();
+  if (!_nvsLoaded) {
+    // Opens read-only; a missing namespace (first boot) reads as 0 instead of
+    // letting Preferences log an error.
+    if (_prefs.begin("scheduler", true)) {
+      int64_t stored = _prefs.getLong64("lastPrint", 0);
+      _prefs.end();
+      if (stored > _lastPrintRAM) _lastPrintRAM = stored;
+      _nvsLoaded = true;
+    }
   }
-  return stored > _lastPrintRAM ? stored : _lastPrintRAM;
+  return _lastPrintRAM;
 }
