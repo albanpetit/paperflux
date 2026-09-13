@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <esp_system.h>
+#include <Preferences.h>
+#include <time.h>
 
 #include <UsbPD.h>
 #include <NetworkHelper.h>
@@ -25,6 +27,61 @@ Printer printer;
 // One ticket per week. The completion date is persisted in NVS, so a reset or a
 // power cycle does not reprint — only a genuinely elapsed interval does.
 Scheduler scheduler(SCHED_WEEKS(1));
+
+// ── Last print report ────────────────────────────────────────────────────────
+// The board carries the PD contract and the USB console on the same USB-C
+// connector, so a ticket that needs an external supply cannot be watched over
+// serial: printing and observing are mutually exclusive. Every attempt
+// therefore leaves its measurements in NVS, and they are replayed on the next
+// boot — print on the bench supply, plug into a laptop afterwards, and the run
+// reports itself.
+
+#define REPORT_VERSION 1
+
+struct PrintReport {
+  uint8_t  version;
+  uint8_t  ok;
+  uint32_t durationMs;
+  uint32_t stackUsed;
+  uint32_t stackFree;
+  uint32_t heapMinEver;  // lowest free heap seen during that whole boot
+  int64_t  when;         // unix time of the attempt, 0 if the clock was unset
+};
+
+static void _saveReport(const PrintReport& r) {
+  Preferences prefs;
+  if (!prefs.begin("print", false)) {
+    Log::warn("PRINT", "Cannot open NVS — this attempt will not be reported at boot");
+    return;
+  }
+  if (prefs.putBytes("last", &r, sizeof(r)) != sizeof(r))
+    Log::warn("PRINT", "Report not stored — NVS write failed");
+  prefs.end();
+}
+
+static void _logLastReport() {
+  Preferences prefs;
+  if (!prefs.begin("print", true)) return;  // nothing recorded yet
+
+  PrintReport r = {};
+  size_t n = prefs.getBytes("last", &r, sizeof(r));
+  prefs.end();
+
+  // A struct written by an older firmware would be read as garbage.
+  if (n != sizeof(r) || r.version != REPORT_VERSION) return;
+
+  char ts[32] = "an unknown date";
+  if (r.when > 0) {
+    time_t t = (time_t)r.when;
+    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", gmtime(&t));
+  }
+
+  Log::info("PRINT", "Last attempt, %s UTC: %s after %us",
+            ts, r.ok ? "printed" : "FAILED", r.durationMs / 1000);
+  Log::info("PRINT", "  stack %u of %u bytes used, %u free",
+            r.stackUsed, r.stackUsed + r.stackFree, r.stackFree);
+  Log::info("PRINT", "  lowest free heap that boot: %u bytes", r.heapMinEver);
+}
 
 // ── Print job ────────────────────────────────────────────────────────────────
 // mbedTLS (HTTPS) needs tens of KB of stack during the TLS handshake, far
@@ -91,14 +148,24 @@ bool printJob() {
     return false;
   }
 
+  uint32_t startMs = millis();
   xSemaphoreTake(done, portMAX_DELAY);
   vSemaphoreDelete(done);
+  uint32_t elapsedMs = millis() - startMs;
 
   unsigned used = sizeof(_printStack) - arg.stackFree;
   Log::info("PRINT", "Stack: %u of %u bytes used, %u free",
             used, (unsigned)sizeof(_printStack), arg.stackFree);
   if (arg.stackFree < 8192)
     Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
+
+  time_t now = 0;
+  time(&now);
+  PrintReport report = {
+    REPORT_VERSION, (uint8_t)(arg.ok ? 1 : 0), elapsedMs, used, arg.stackFree,
+    ESP.getMinFreeHeap(), (int64_t)now
+  };
+  _saveReport(report);
 
   return arg.ok;
 }
@@ -163,6 +230,7 @@ void setup() {
   // the first lines, including the reset reason, are lost to the host.
   delay(2000);
   Log::info("MAIN", "Boot — last reset: %s", _resetReason());
+  _logLastReport();
 
   if (!pd.begin())
     Log::error("MAIN", "USB-PD negotiation failed — printer is likely unpowered");
