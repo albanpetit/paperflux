@@ -165,8 +165,13 @@ static void _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n)
 }
 
 // Send one bitmap strip via HardwareSerial using RTOS-friendly delay().
-// Avoids Adafruit_Thermal::printBitmap() which busy-waits with yield() and
-// starves the FreeRTOS idle task, triggering the Task Watchdog Timer (TWDT).
+//
+// Adafruit_Thermal::printBitmap() paces itself with a busy-wait on micros(),
+// which holds the CPU for the whole ticket — minutes — and starves every task
+// below this one, WiFi included. (It does not trip the task watchdog in this
+// build: CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is unset, so the idle task
+// is not monitored. Starving it is still the wrong thing to do.) delay() maps
+// to vTaskDelay, which blocks this task and lets the scheduler run the rest.
 static void _sendStrip(HardwareSerial& serial, int printW, int rows, const uint8_t* strip) {
   const int bytesPerRow = (printW + 7) / 8;
   // UART_TX_BUFFER is the TX ring size set in Printer::begin(): capping a chunk
@@ -180,7 +185,7 @@ static void _sendStrip(HardwareSerial& serial, int printW, int rows, const uint8
     uint8_t cmd[4] = { 0x12, 0x2A, (uint8_t)h, (uint8_t)bytesPerRow };
     serial.write(cmd, 4);
     serial.write(strip + start * bytesPerRow, h * bytesPerRow);
-    // vTaskDelay so the FreeRTOS idle task can run (satisfies TWDT).
+    // vTaskDelay: blocks this task so the scheduler can run the others.
     int txMs    = (int)((long)(4 + h * bytesPerRow) * 11 * 1000 / PRINT_BAUD);
     int printMs = h * DOT_PRINT_TIME_MS;
     delay(txMs + printMs + 5);
