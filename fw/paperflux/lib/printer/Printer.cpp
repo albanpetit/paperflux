@@ -327,6 +327,10 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
 
   // Stream decompressed bytes through a 512-byte chunk, assemble rows, print strips.
   // TINF_OK=0: chunk filled, more data follows.  TINF_DONE=1: stream complete.
+  // The _chksum variant accumulates the adler32 over each chunk it produces and
+  // verifies it against the zlib trailer on the final call. It can only report
+  // corruption once the rows are already on paper, but the retry then fetches a
+  // clean ticket instead of leaving a silently garbled one as the week's print.
   uint8_t chunk[512];
   int rowTotal = rowBytes + 1;
   int rowFill  = 0;
@@ -337,7 +341,7 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
     d.dest_start = chunk;
     d.dest       = chunk;
     d.dest_limit = chunk + sizeof(chunk);
-    res = uzlib_uncompress(&d);
+    res = uzlib_uncompress_chksum(&d);
 
     const uint8_t* p        = chunk;
     int            produced = (int)(d.dest - chunk);
@@ -373,6 +377,10 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   free(dict); free(idatBuf);
   free(strip); free(rowBuf); free(prevRow);
 
+  if (res == TINF_CHKSUM_ERROR) {
+    Log::error("PRINT", "Checksum mismatch — the ticket data was corrupted in transit");
+    return false;
+  }
   if (res < 0) {
     Log::error("PRINT", "Decompress error %d  rows=%d/%d", res, y, height);
     return false;
