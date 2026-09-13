@@ -117,11 +117,12 @@ void loop() {
   } else if (scheduler.isDue()) {
     if (_retryTicks > 0) {
       _retryTicks--;
-    // A failed negotiation leaves the PD output disabled, so the printer has no
-    // VOUT: printUrl() would push bytes into a dead UART, report success, and
-    // markDone() would record a ticket that never came out. Renegotiate first,
-    // and hold the ticket rather than lose it if there is still no power.
-    } else if (!pd.isReady() && !pd.begin()) {
+    // Without VOUT the printer is dead: printUrl() would push bytes into a
+    // silent UART, report success, and markDone() would record a ticket that
+    // never came out. isPowered() re-reads VBUS instead of trusting the boot
+    // negotiation, so a supply unplugged since then is caught too. Renegotiate
+    // on the spot, and hold the ticket rather than lose it if power is gone.
+    } else if (!pd.isPowered() && !pd.begin()) {
       _holdTicket("No USB-PD power");
     } else if (printJob()) {
       scheduler.markDone();

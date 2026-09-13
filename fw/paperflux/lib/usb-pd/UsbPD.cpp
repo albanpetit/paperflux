@@ -1,6 +1,9 @@
 #include "UsbPD.h"
 #include <Log.h>
 
+// VBUS is accepted as "on target" within this margin of the negotiated voltage.
+#define VOLTAGE_TOLERANCE_MV 500
+
 UsbPD::UsbPD(std::initializer_list<PDORequest> targets)
   : _numTargets(0), _targetVoltage(0), _ready(false)
 {
@@ -49,7 +52,7 @@ bool UsbPD::begin() {
 
     Log::info("USB-PD", "VREQ=%dmV  IREQ=%dmA  VBUS=%dmV", vreq, ireq, vmeas);
 
-    if (vmeas >= 0 && abs(vmeas - _targetVoltage) <= 500) {
+    if (vmeas >= 0 && abs(vmeas - _targetVoltage) <= VOLTAGE_TOLERANCE_MV) {
       Log::ok("USB-PD", "Voltage OK (%dV)", _targetVoltage / 1000);
       _ready = true;
       return true;
@@ -63,6 +66,20 @@ bool UsbPD::begin() {
 
   Log::error("USB-PD", "No compatible PDO found.");
   _controller.setOutput(0);
+  return false;
+}
+
+bool UsbPD::isPowered() {
+  if (!_ready) return false;
+
+  int vmeas = _controller.readVoltage();
+  if (vmeas >= 0 && abs(vmeas - _targetVoltage) <= VOLTAGE_TOLERANCE_MV)
+    return true;
+
+  // Drop the flag so the next begin() renegotiates from scratch instead of
+  // trusting a negotiation whose output is no longer there.
+  Log::warn("USB-PD", "VBUS=%dmV left the %dmV target — power lost", vmeas, _targetVoltage);
+  _ready = false;
   return false;
 }
 
