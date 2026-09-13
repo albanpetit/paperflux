@@ -95,8 +95,11 @@ static bool _ensurePower() {
 
 static void _holdTicket(const char* why) {
   _retryInterval = _retryInterval ? min(_retryInterval * 2, MAX_RETRY_TICKS) : 1;
-  _retryTicks    = _retryInterval;
-  Log::error("MAIN", "%s — next attempt in %dmin", why, _retryTicks);
+  // The tick this failure happened on is already the first minute of the wait,
+  // so one fewer tick is skipped than the interval. Setting the full interval
+  // here made every level run a minute long — 61 minutes at saturation.
+  _retryTicks    = _retryInterval - 1;
+  Log::error("MAIN", "%s — next attempt in %dmin", why, _retryInterval);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
