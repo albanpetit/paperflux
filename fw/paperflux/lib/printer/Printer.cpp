@@ -464,6 +464,13 @@ bool Printer::printUrl(const char* url) {
   // — allocated for the minutes the print takes, on top of the decoder buffers.
   // We fetch one ticket a week, so there is nothing to reuse.
   http.setReuse(false);
+  // Redirects are off by default: a moved endpoint would return 301 here and
+  // the backoff would retry it forever without ever printing. STRICT follows
+  // 301/302/307/303 for a GET, which is what this is. The scheme cannot be
+  // downgraded on the way — HTTPClient::setURL() refuses a location whose
+  // protocol differs from the current one — so the pinned roots still gate
+  // every hop.
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   int code = http.GET();
 
   if (code != HTTP_CODE_OK) {
