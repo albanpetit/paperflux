@@ -25,6 +25,11 @@
 #define PNG_MAX_WIDTH      4096
 #define PNG_MAX_HEIGHT     20000
 
+// How many 512-byte chunks the tail drain may consume looking for the end of
+// the stream. A well-formed ticket needs one; the cap stops a malformed image
+// that declares fewer rows than it carries from spinning here.
+#define PNG_MAX_DRAIN_CHUNKS 64
+
 // ── Thermal printer tuning ────────────────────────────────────────────────────
 // PRINT_BAUD      UART speed — must match printer factory setting (usually 9600)
 // DOT_PRINT_TIME_MS  Time (ms) to wait after each dot row for the print head to
@@ -378,6 +383,19 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
       }
     }
   } while (res == TINF_OK && y < height);
+
+  // The rows can run out on a call that returned TINF_OK — it happens whenever
+  // the decompressed size lands exactly on a chunk boundary, so at 384px wide
+  // every height that is a multiple of 512. Leaving it there skipped the
+  // checksum entirely for those tickets. Drain the tail so the stream reaches
+  // TINF_DONE and the adler32 is actually compared, bounded in case a malformed
+  // image declares fewer rows than it carries data.
+  for (int drain = 0; res == TINF_OK && drain < PNG_MAX_DRAIN_CHUNKS; drain++) {
+    d.dest_start = chunk;
+    d.dest       = chunk;
+    d.dest_limit = chunk + sizeof(chunk);
+    res = uzlib_uncompress_chksum(&d);
+  }
 
   free(dict); free(idatBuf);
   free(strip); free(rowBuf); free(prevRow);
