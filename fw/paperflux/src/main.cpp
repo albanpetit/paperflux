@@ -83,6 +83,16 @@ bool printJob() {
 static int _retryTicks    = 0;  // ticks left before the next attempt
 static int _retryInterval = 0;  // ticks to wait after the next failure
 
+// Returns true when the printer actually has power. A renegotiation restores
+// VOUT, but the printer then cold-starts with its factory heat settings, so
+// its configuration has to be pushed again before anything is printed.
+static bool _ensurePower() {
+  if (pd.isPowered()) return true;
+  if (!pd.begin())    return false;
+  printer.configure();
+  return true;
+}
+
 static void _holdTicket(const char* why) {
   _retryInterval = _retryInterval ? min(_retryInterval * 2, MAX_RETRY_TICKS) : 1;
   _retryTicks    = _retryInterval;
@@ -119,10 +129,8 @@ void loop() {
       _retryTicks--;
     // Without VOUT the printer is dead: printUrl() would push bytes into a
     // silent UART, report success, and markDone() would record a ticket that
-    // never came out. isPowered() re-reads VBUS instead of trusting the boot
-    // negotiation, so a supply unplugged since then is caught too. Renegotiate
-    // on the spot, and hold the ticket rather than lose it if power is gone.
-    } else if (!pd.isPowered() && !pd.begin()) {
+    // never came out. Hold the ticket rather than lose it.
+    } else if (!_ensurePower()) {
       _holdTicket("No USB-PD power");
     } else if (printJob()) {
       scheduler.markDone();
