@@ -48,6 +48,16 @@ struct PrintArg {
   unsigned          stackFree;  // smallest free stack seen during the job
 };
 
+// The stack is a static buffer rather than a heap allocation. After weeks of
+// uptime a contiguous 64KB block may simply not be there any more, and
+// xTaskCreate() would then fail once a week with nothing but a log line to show
+// for it. The same memory is spoken for either way — this only makes it
+// deterministic. StackType_t is uint8_t on this port, so the depth is in bytes.
+// Reusing the buffers is safe because the idle task reclaims a self-deleted
+// task long before the next attempt, a minute away at the earliest.
+static __attribute__((aligned(16))) StackType_t _printStack[PRINT_STACK_KB * 1024];
+static StaticTask_t _printTaskTcb;
+
 static void _printTask(void* param) {
   PrintArg* arg = static_cast<PrintArg*>(param);
   arg->ok = printer.printUrl(arg->url);
@@ -71,7 +81,8 @@ bool printJob() {
   // the task has signalled completion.
   PrintArg arg = { TICKET_URL, done, false, 0 };
 
-  if (xTaskCreate(_printTask, "print", PRINT_STACK_KB * 1024, &arg, 1, nullptr) != pdPASS) {
+  if (xTaskCreateStatic(_printTask, "print", sizeof(_printStack) / sizeof(StackType_t),
+                        &arg, 1, _printStack, &_printTaskTcb) == nullptr) {
     // Without this check a failed task creation left the semaphore ungiven and
     // xSemaphoreTake() below blocked forever, hanging the device until reset.
     Log::error("PRINT", "Cannot create print task (%dKB stack)  Heap: %u",
@@ -83,9 +94,9 @@ bool printJob() {
   xSemaphoreTake(done, portMAX_DELAY);
   vSemaphoreDelete(done);
 
-  unsigned used = PRINT_STACK_KB * 1024 - arg.stackFree;
+  unsigned used = sizeof(_printStack) - arg.stackFree;
   Log::info("PRINT", "Stack: %u of %u bytes used, %u free",
-            used, PRINT_STACK_KB * 1024, arg.stackFree);
+            used, (unsigned)sizeof(_printStack), arg.stackFree);
   if (arg.stackFree < 8192)
     Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
 
