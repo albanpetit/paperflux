@@ -167,6 +167,11 @@ pio run
 
 `make` does the same. The build is incremental; `pio run --target clean` starts over.
 
+The board uses the `huge_app` partition layout (3 MB application, no OTA slot,
+no filesystem) — see [platformio.ini](platformio.ini). `nvs` stays at `0x9000`
+and `coredump` at `0x3f0000`, so the stored print date and any crash dump are
+unaffected by a firmware update.
+
 ---
 
 ## Flashing
@@ -270,6 +275,41 @@ be missed if you attach late.
 
 ---
 
+## Diagnosing a crash
+
+The board's console is its native USB port, so a crash takes the log down with
+it and the last thing you see is whatever printed just before. Two things
+survive the reset.
+
+**The reset reason**, logged on the next boot:
+
+```
+[MAIN  ] ..  Boot — last reset: brownout — supply sagged
+```
+
+`brownout` means the 3.3 V rail dropped below the detector threshold — the usual
+cause is the print head firing on a supply that cannot hold it, and powering the
+board from a laptop port rather than a PD charger is the common way to get there
+(the single USB-C connector carries both the PD contract and the USB data, so
+the host you monitor from is also the source). `panic or exception` and
+`task watchdog` point at firmware instead. `power-on` means the board never
+reset at all, and the port simply went away under the monitor while the firmware
+kept printing.
+
+**The core dump.** Core dumps to flash are enabled in this framework build
+(`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH`, ELF format, 64 KB at `0x3f0000`), so a
+panic leaves a full backtrace in flash. Read it **before** reflashing or erasing:
+
+```bash
+pip install esp-coredump
+esp-coredump info_corefile --port /dev/cu.usbmodem101   .pio/build/sparkfun_pro_micro_esp32c3/firmware.elf
+```
+
+A brownout is not a panic and writes no dump — an empty coredump partition
+alongside a `brownout` reset reason is consistent, not contradictory.
+
+---
+
 ## Resetting the schedule
 
 The last print date is persisted in the `scheduler` NVS namespace. Wiping the flash
@@ -295,6 +335,8 @@ pio run --target upload
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
 | `[PRINT ] EE  Transfer failed` | The connection dropped mid-body; the partial ticket is discarded rather than printed |
 | `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |
+| `[PRINT ] EE  Checksum mismatch` | The ticket data was corrupted in transit; the adler32 trailer did not match |
+| `[USB-PD] EE  PD controller unreachable` | Three failed VBUS reads in a row — the I²C link to the AP33772S is down, not just the supply |
 | `[USB-PD] WW  VBUS left the … target` | The supply went away after a successful negotiation; the loop renegotiates before printing |
 | `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
 | `[MAIN  ] EE  No USB-PD power` | Renegotiation failed, so the printer has no VOUT; the ticket is held, not marked as printed |
