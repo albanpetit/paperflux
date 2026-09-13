@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <esp_system.h>
 
 #include <UsbPD.h>
 #include <NetworkHelper.h>
@@ -102,10 +103,37 @@ static void _holdTicket(const char* why) {
   Log::error("MAIN", "%s — next attempt in %dmin", why, _retryInterval);
 }
 
+// ── Boot diagnostics ─────────────────────────────────────────────────────────
+// A print that kills the board takes the USB CDC port down with it, so the
+// serial log just stops. The reset reason on the next boot is what separates a
+// brownout (the supply sagging when the print head fires) from a panic or a
+// watchdog timeout — and from a host that merely dropped the port while the
+// firmware carried on printing, in which case no reset is recorded at all.
+static const char* _resetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "power-on";
+    case ESP_RST_EXT:       return "external reset";
+    case ESP_RST_SW:        return "software restart";
+    case ESP_RST_PANIC:     return "panic or exception";
+    case ESP_RST_INT_WDT:   return "interrupt watchdog";
+    case ESP_RST_TASK_WDT:  return "task watchdog";
+    case ESP_RST_WDT:       return "other watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep sleep wake";
+    case ESP_RST_BROWNOUT:  return "brownout — supply sagged";
+    case ESP_RST_SDIO:      return "SDIO";
+    default:                return "unknown";
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 void setup() {
   Serial.begin(115200);
+
+  // The USB CDC port takes a moment to enumerate after a reset; without this
+  // the first lines, including the reset reason, are lost to the host.
+  delay(2000);
+  Log::info("MAIN", "Boot — last reset: %s", _resetReason());
 
   if (!pd.begin())
     Log::error("MAIN", "USB-PD negotiation failed — printer is likely unpowered");
