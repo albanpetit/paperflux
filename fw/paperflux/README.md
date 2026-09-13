@@ -13,10 +13,12 @@ ESP32-C3.
 
 **Boot** ([src/main.cpp](src/main.cpp)):
 
-1. Negotiate USB-C PD power — 9 V @ 2 A preferred, 5 V @ 2 A fallback
-2. Connect to WiFi, retrying every 60 s until it succeeds
-3. Initialise the thermal printer (UART1 @ 9600 baud)
-4. Sync the clock over NTP — required before any HTTPS fetch, since the TLS
+1. Report the reason for the last reset — `brownout` after a supply sag,
+   `panic` or `task watchdog` after a crash, `power-on` after a clean plug-in
+2. Negotiate USB-C PD power — 9 V @ 2 A preferred, 5 V @ 2 A fallback
+3. Connect to WiFi, retrying every 60 s until it succeeds
+4. Initialise the thermal printer (UART1 @ 9600 baud)
+5. Sync the clock over NTP — required before any HTTPS fetch, since the TLS
    handshake validates the certificate against the system time
 
 **Loop** (one tick per minute):
@@ -24,8 +26,9 @@ ESP32-C3.
 - Reconnect WiFi if the link dropped
 - Retry the NTP sync if it has never succeeded (nothing prints until the clock is
   trustworthy)
-- If the interval has elapsed, check that PD power is up — renegotiating if
-  needed — then fetch the ticket and print it
+- If the interval has elapsed, re-read VBUS to confirm the PD output is still
+  up — renegotiating and re-pushing the printer settings if it is not — then
+  fetch the ticket and print it
 
 A ticket that fails to print stays due; it is retried after 1, 2, 4 … up to 60
 minutes rather than on every tick, because a failure occurring mid-image would
@@ -250,6 +253,7 @@ Logs are tagged and levelled by [lib/logger/Log.h](lib/logger/Log.h) —
 `..` info, `OK` success, `WW` warning, `EE` error:
 
 ```
+[MAIN  ] ..  Boot — last reset: power-on
 [USB-PD] OK  Voltage OK (9V)
 [WIFI  ] OK  IP=192.168.1.42  RSSI=-58dBm
 [PRINT ] OK  Printer ready
@@ -290,6 +294,8 @@ pio run --target upload
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
 | `[PRINT ] EE  Transfer failed` | The connection dropped mid-body; the partial ticket is discarded rather than printed |
+| `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |
+| `[USB-PD] WW  VBUS left the … target` | The supply went away after a successful negotiation; the loop renegotiates before printing |
 | `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
 | `[MAIN  ] EE  No USB-PD power` | Renegotiation failed, so the printer has no VOUT; the ticket is held, not marked as printed |
 | `[SCHED ] EE  NVS write failed` | Flash wear or a full NVS partition — the schedule is held in RAM and a reboot will reprint |
