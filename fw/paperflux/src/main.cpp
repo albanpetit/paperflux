@@ -27,23 +27,34 @@ Printer printer;
 Scheduler scheduler(SCHED_WEEKS(1));
 
 // ── Print job ────────────────────────────────────────────────────────────────
-// mbedTLS (HTTPS) requires ~40KB of stack during the TLS handshake, far beyond
-// the loopTask default of 8KB. printUrl() runs in a dedicated FreeRTOS task
-// with 48KB of stack. A semaphore blocks the loop until the task is done.
+// mbedTLS (HTTPS) needs tens of KB of stack during the TLS handshake, far
+// beyond the loopTask default of 8KB. printUrl() runs in a dedicated FreeRTOS
+// task. A semaphore blocks the loop until the task is done.
+//
+// A core dump read back from the board showed this task crashing with 46224 of
+// its then 48KB in use — 94%, under 3KB of margin — deep in the call chain,
+// which is where the handshake sits. The size below is that measurement plus
+// room to breathe, and every run now reports what it actually used so the
+// margin stops being a guess.
 
 #define TICKET_URL      "https://paperflux.albanpetit.com/ticket/albanpetit"
-#define PRINT_STACK_KB  48
+#define PRINT_STACK_KB  64
 #define LOOP_TICK_MS    60000
 
 struct PrintArg {
   const char*       url;
   SemaphoreHandle_t done;
   bool              ok;
+  unsigned          stackFree;  // smallest free stack seen during the job
 };
 
 static void _printTask(void* param) {
   PrintArg* arg = static_cast<PrintArg*>(param);
   arg->ok = printer.printUrl(arg->url);
+  // Must be read before the task deletes itself. ESP-IDF reports this in
+  // bytes, where upstream FreeRTOS would report words — if the figure ever
+  // looks four times too small, that is why.
+  arg->stackFree = uxTaskGetStackHighWaterMark(nullptr);
   xSemaphoreGive(arg->done);
   vTaskDelete(nullptr);
 }
@@ -58,7 +69,7 @@ bool printJob() {
 
   // arg lives on this stack, which stays valid because we block below until
   // the task has signalled completion.
-  PrintArg arg = { TICKET_URL, done, false };
+  PrintArg arg = { TICKET_URL, done, false, 0 };
 
   if (xTaskCreate(_printTask, "print", PRINT_STACK_KB * 1024, &arg, 1, nullptr) != pdPASS) {
     // Without this check a failed task creation left the semaphore ungiven and
@@ -71,6 +82,13 @@ bool printJob() {
 
   xSemaphoreTake(done, portMAX_DELAY);
   vSemaphoreDelete(done);
+
+  unsigned used = PRINT_STACK_KB * 1024 - arg.stackFree;
+  Log::info("PRINT", "Stack: %u of %u bytes used, %u free",
+            used, PRINT_STACK_KB * 1024, arg.stackFree);
+  if (arg.stackFree < 8192)
+    Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
+
   return arg.ok;
 }
 
