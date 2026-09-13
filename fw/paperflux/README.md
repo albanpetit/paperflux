@@ -298,15 +298,41 @@ kept printing.
 
 **The core dump.** Core dumps to flash are enabled in this framework build
 (`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH`, ELF format, 64 KB at `0x3f0000`), so a
-panic leaves a full backtrace in flash. Read it **before** reflashing or erasing:
+panic leaves a full core file in flash. A brownout is not a panic and writes no
+dump, so an empty partition alongside a `brownout` reset reason is consistent
+rather than contradictory.
+
+Close the serial monitor first — esptool opens the port exclusively and fails
+with `Resource temporarily unavailable` while `pio device monitor` holds it.
+
+Reading the partition needs nothing beyond the esptool PlatformIO already
+ships. An erased partition reads back as all `0xFF`; anything else is a dump:
 
 ```bash
-pip install esp-coredump
-esp-coredump info_corefile --port /dev/cu.usbmodem101   .pio/build/sparkfun_pro_micro_esp32c3/firmware.elf
+~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py \
+  --chip esp32c3 --port /dev/cu.usbmodem101 --baud 460800 \
+  read_flash 0x3f0000 0x10000 coredump.bin
 ```
 
-A brownout is not a panic and writes no dump — an empty coredump partition
-alongside a `brownout` reset reason is consistent, not contradictory.
+The first 24 bytes are an ESP-IDF header (little-endian length, then version),
+followed by a standard ELF core file — `\x7fELF` at offset 24. Each task
+contributes two `PT_LOAD` segments: a 348-byte TCB, then its stack saved from
+the crash-time stack pointer up to the top of the stack. **A stack segment's
+size is therefore that task's stack usage**, which identifies the print task at
+a glance and measures how close it ran to its limit. The `ESP_EXTRA_INFO` note
+holds the TCB address of the task that faulted.
+
+For a symbolised backtrace, `esp-coredump` needs the **exact ELF of the build
+that crashed** — a later build resolves addresses to the wrong functions. Keep
+`firmware.elf` alongside anything you flash. Homebrew's Python refuses
+`pip install` under PEP 668, so use a virtualenv:
+
+```bash
+python3 -m venv ~/.venvs/esp-tools
+~/.venvs/esp-tools/bin/pip install esp-coredump
+~/.venvs/esp-tools/bin/esp-coredump info_corefile --port /dev/cu.usbmodem101 \
+  path/to/the/firmware.elf/that/crashed
+```
 
 ---
 
