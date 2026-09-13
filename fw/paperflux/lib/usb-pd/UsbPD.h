@@ -20,22 +20,12 @@ public:
   // Returns true on success.
   bool begin();
 
-  // True once a target voltage has been negotiated and verified on VBUS.
-  // A cached flag: it says nothing about the supply still being there.
-  bool isReady() const { return _ready; }
-
   // Re-reads VBUS and confirms it is still within tolerance of the negotiated
-  // target. Use this, not isReady(), before relying on the output: a supply
-  // unplugged after a successful negotiation leaves isReady() true forever.
-  // Clears the ready flag when the voltage is gone, so begin() renegotiates.
+  // target. Call this before relying on the output: a negotiation that
+  // succeeded at boot says nothing about the supply still being plugged in.
+  // Clears the internal ready flag when the voltage is gone, so the next
+  // begin() renegotiates from scratch instead of trusting a dead session.
   bool isPowered();
-
-  // Print voltage / current / temperature to Serial (call from loop).
-  void printStatus();
-
-  int readVoltage();  // mV
-  int readCurrent();  // mA
-  int readTemp();     // °C
 
 private:
   static const int MAX_TARGETS = 8;

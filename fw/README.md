@@ -115,7 +115,7 @@ The last print timestamp is persisted in the ESP32's NVS flash so the schedule s
 
 - `lib/usb-pd/` — `AP33772S` driver + `UsbPD` wrapper
 - `lib/network/` — `Network` WiFi + NTP wrapper
-- `lib/printer/` — `Printer` thermal printer wrapper (exposes `Adafruit_Thermal` via `printer.get()`)
+- `lib/printer/` — `Printer` — HTTPS fetch, PNG decode, bitmap output to the thermal printer
 - `lib/scheduler/` — `Scheduler` interval trigger (NTP time + NVS persistence)
 
 **Dependencies:**

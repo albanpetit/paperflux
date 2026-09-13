@@ -516,6 +516,3 @@ bool Printer::printUrl(const char* url) {
   }
 }
 
-Adafruit_Thermal& Printer::get() {
-  return _printer;
-}

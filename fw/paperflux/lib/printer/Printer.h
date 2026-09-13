@@ -22,9 +22,6 @@ public:
   // Returns true on success.
   bool printUrl(const char* url);
 
-  // Direct access to the Adafruit Thermal API for manual printing.
-  Adafruit_Thermal& get();
-
 private:
   HardwareSerial    _serial;
   Adafruit_Thermal  _printer;

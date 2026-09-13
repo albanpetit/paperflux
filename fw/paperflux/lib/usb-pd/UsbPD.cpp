@@ -105,14 +105,3 @@ bool UsbPD::isPowered() {
   return false;
 }
 
-void UsbPD::printStatus() {
-  Log::info("USB-PD", "V=%dmV  I=%dmA  T=%dC",
-    _controller.readVoltage(),
-    _controller.readCurrent(),
-    _controller.readTemp()
-  );
-}
-
-int UsbPD::readVoltage() { return _controller.readVoltage(); }
-int UsbPD::readCurrent() { return _controller.readCurrent(); }
-int UsbPD::readTemp()    { return _controller.readTemp();    }
