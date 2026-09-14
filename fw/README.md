@@ -1,8 +1,8 @@
-# Paperflux — Main Firmware
+# PaperFlux — Firmware
 
-Main firmware for the Paperflux thermal ticket printer. It negotiates USB-C Power
-Delivery, joins a WiFi network, fetches a PNG ticket over HTTPS and prints it on a
-58 mm thermal printer — once per week by default.
+Firmware for the [PaperFlux board](../ecad/). It negotiates USB-C Power Delivery,
+joins a WiFi network, fetches a PNG ticket from the [web service](../web/) over
+HTTPS and prints it on a 58 mm thermal printer. By default, it prints once a week.
 
 Built with [PlatformIO](https://platformio.org/) on the Arduino framework for the
 ESP32-C3.
@@ -56,14 +56,20 @@ cycle never causes a reprint — only a genuinely elapsed interval does.
 
 ## Hardware
 
+The target is the PaperFlux board. Its schematic and pinout are in [ecad/](../ecad/).
+
 | Component | Details |
 |---|---|
-| MCU | SparkFun Pro Micro ESP32-C3 (4 MB flash, native USB) |
-| USB-C PD sink | AP33772S — I²C @ `0x52`, default `Wire` pins |
-| Thermal printer | Adafruit-compatible, 58 mm / 384 px — UART1, RX = GPIO10, TX = GPIO4 @ 9600 baud |
+| MCU | ESP32-C3-MINI-1 (4 MB flash, native USB on the USB-C connector) |
+| USB-C PD sink | AP33772S at I²C address `0x52`, reached through a PCA9306 level shifter on SDA = GPIO5, SCL = GPIO6 (default `Wire` pins) |
+| Thermal printer | DP-EH400/2, 58 mm / 384 px. Data on J2: UART1, RX = GPIO10, TX = GPIO4, 9600 baud. Power on J3, the negotiated PD voltage |
+| Buttons | RESET (`EN`), BOOT (GPIO9) |
 
-A USB-C **data** cable is required for flashing — many bundled cables are
-charge-only and the board will simply not enumerate.
+The build uses PlatformIO's `sparkfun_pro_micro_esp32c3` board definition. It
+matches the module: ESP32-C3, 4 MB flash, USB CDC console, same default I²C pins.
+
+Flashing needs a USB-C **data** cable. Many bundled cables are charge-only, and
+with those the board does not enumerate.
 
 ---
 
@@ -129,7 +135,7 @@ Set in [src/main.cpp](src/main.cpp#L197):
 
 The endpoint must return a **1-bit PNG**, grayscale (color type 0) or paletted
 (color type 3), non-interlaced, at most 32 KB — the real ticket is about 8 KB. Anything wider than 384 px is
-cropped to the printable width. This is exactly what the [web](../../web/) service
+cropped to the printable width. This is exactly what the [web](../web/) service
 emits.
 
 ### 3. Print interval
@@ -454,7 +460,7 @@ pio run --target upload
 ## Project layout
 
 ```
-paperflux/
+fw/
 ├── platformio.ini              # board, framework, dependencies, baud rates
 ├── Makefile                    # thin wrapper: all / upload / clean / monitor
 ├── src/
@@ -469,7 +475,3 @@ paperflux/
     ├── scheduler/              # Scheduler — NTP time + NVS-persisted interval
     └── logger/                 # Log — tagged, levelled serial logger
 ```
-
-The other firmware projects in [fw/](../) (`usb-pd-test`, `printer-test`,
-`network-test`) are standalone bring-up sketches for each subsystem — see
-[fw/README.md](../README.md).
