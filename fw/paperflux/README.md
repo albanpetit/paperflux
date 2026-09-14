@@ -111,7 +111,7 @@ treat a flashed board as holding the password.
 
 ### 2. Ticket URL
 
-Set in [src/main.cpp](src/main.cpp#L33):
+Set in [src/main.cpp](src/main.cpp#L122):
 
 ```cpp
 #define TICKET_URL "https://paperflux.albanpetit.com/ticket/albanpetit"

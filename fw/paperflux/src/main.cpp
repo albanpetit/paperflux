@@ -138,7 +138,7 @@ struct PrintArg {
 };
 
 // The stack is a static buffer rather than a heap allocation. After weeks of
-// uptime a contiguous 64KB block may simply not be there any more, and
+// uptime a contiguous 16KB block may simply not be there any more, and
 // xTaskCreate() would then fail once a week with nothing but a log line to show
 // for it. The same memory is spoken for either way — this only makes it
 // deterministic. StackType_t is uint8_t on this port, so the depth is in bytes.
