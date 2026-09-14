@@ -34,10 +34,11 @@ A ticket that fails to print stays due; it is retried after 1, 2, 4 … up to 60
 minutes rather than on every tick, because a failure occurring mid-image would
 otherwise waste a length of paper every minute.
 
-The print job runs in a dedicated FreeRTOS task with a 64 KB stack, because the
-mbedTLS handshake needs far more than the 8 KB the Arduino loop task provides.
-The stack is a static buffer, so it cannot fail to allocate after a long uptime,
-and each run reports how much of it was actually used.
+The print job runs in a dedicated FreeRTOS task with a 16 KB stack. That is
+sized from measurement: a complete print, TLS handshake included, uses about
+5 KB — ESP-IDF's mbedTLS keeps its buffers on the heap. The stack is a static
+buffer, so it cannot fail to allocate after a long uptime, and each run reports
+how much of it was actually used.
 
 The date of the last successful print is stored in NVS flash, so a reset or a power
 cycle never causes a reprint — only a genuinely elapsed interval does.
@@ -287,9 +288,9 @@ Every attempt therefore records itself in NVS, and the next boot replays it:
 
 ```
 [MAIN  ] ..  Boot — last reset: power-on
-[PRINT ] ..  Last attempt, 2026-09-13 16:10:02 UTC: printed after 271s
-[PRINT ] ..    stack 46224 of 65536 bytes used, 19312 free
-[PRINT ] ..    lowest free heap that boot: 38104 bytes
+[PRINT ] ..  Last attempt, 2026-09-14 16:55:51 UTC: printed after 159s
+[PRINT ] ..    stack 5136 of 16384 bytes used, 11248 free
+[PRINT ] ..    lowest free heap that boot: 70068 bytes
 ```
 
 Print on the external supply, then plug the board into a laptop and open the
@@ -378,6 +379,7 @@ pio run --target upload
 | `fatal error: wifi-credentials.h` | The credentials header was never created — see [Configuration](#1-wifi-credentials-required) |
 | `Failed to connect to ESP32-C3` | Charge-only cable, wrong port, or auto-reset failed — use manual bootloader mode |
 | `[WIFI  ] EE  Connection timeout` | Wrong credentials, or a 5 GHz-only network |
+| `E wifi:Association refused too many times` | The access point rejected the association — often because it still holds the session of a board that was power-cycled mid-connection. The next attempt, 60 s later, starts from a clean disconnect |
 | `[NTP   ] EE  Sync timeout` | No outbound UDP/123 — the firmware retries every tick and holds the print until the clock is valid |
 | `[PRINT ] EE  Clock not set` | NTP has not synced yet; the certificate cannot be validated without a valid clock |
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
