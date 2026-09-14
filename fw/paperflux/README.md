@@ -409,6 +409,7 @@ pio run --target upload
 | `[PRINT ] WW  PD protection tripped during the job` | The AP33772S latched UVP, OVP, OCP or OTP mid-print and opened VOUT — `UVP` points at a supply that cannot hold the print head |
 | `[PRINT ] EE  VOUT lost during the job` | The printer lost power mid-ticket; the ticket is held and retried instead of being marked as printed |
 | `[SCHED ] EE  NVS write failed` | Flash wear or a full NVS partition — the schedule is held in RAM and a reboot will reprint |
+| `[SCHED ] EE  Last print is …s in the future — discarding it` | The stored date is more than an interval ahead, so it was recorded under a wrong clock; it is dropped and the ticket prints now |
 | Nothing prints, no error | Interval not elapsed; the log line `Next print in …` shows the remaining time |
 | Faint or streaky output | Tune `HEAT_TIME` / `DOT_PRINT_TIME_MS` — see [Printer tuning](#5-printer-tuning) |
 

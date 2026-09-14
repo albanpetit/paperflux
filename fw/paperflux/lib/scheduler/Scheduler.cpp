@@ -57,6 +57,15 @@ bool Scheduler::isDue() {
   // future. Compare signed: the previous unsigned subtraction wrapped to a huge
   // elapsed time and triggered a spurious print.
   int64_t elapsed = (int64_t)now - lastPrint;
+  if (elapsed < -(int64_t)_intervalSeconds) {
+    // markDone() never records a date ahead of the clock, and a correction
+    // this large is not skew: the date was stored while the clock was wrong —
+    // NTP is unauthenticated. Holding on it would skip every ticket until
+    // that date came round, so drop it and print.
+    Log::error("SCHED", "Last print is %llds in the future — discarding it", -elapsed);
+    _lastPrintRAM = 0;
+    return true;
+  }
   if (elapsed < 0) {
     Log::warn("SCHED", "Last print is %llds in the future — clock skew, holding", -elapsed);
     return false;
