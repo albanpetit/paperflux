@@ -33,7 +33,10 @@ ESP32-C3.
 
 A ticket that fails to print stays due; it is retried after 1, 2, 4 … up to 60
 minutes rather than on every tick, because a failure occurring mid-image would
-otherwise waste a length of paper every minute.
+otherwise waste a length of paper every minute. The backoff survives a reboot:
+a job that takes the board down with it — a brownout when the head fires, a
+hang the timeout restarts — waits out the next level after boot instead of
+printing again straight away.
 
 The print job runs in a dedicated FreeRTOS task with a 16 KB stack. That is
 sized from measurement: a complete print, TLS handshake included, uses about
@@ -302,6 +305,16 @@ Every attempt therefore records itself in NVS, and the next boot replays it:
 [PRINT ] ..    PD protection during the job: none
 ```
 
+A job the board did not survive is reported too. The record is written as
+`INTERRUPTED` before the first byte reaches the printer, so after a brownout the
+boot shows it next to the reset reason instead of the previous run's figures:
+
+```
+[MAIN  ] ..  Boot — last reset: brownout — supply sagged
+[PRINT ] WW  Last attempt, 2026-09-14 17:02:10 UTC: INTERRUPTED — the board reset mid-job
+[MAIN  ] EE  Last attempt did not print — next attempt in 1min
+```
+
 Print on the external supply, then plug the board into a laptop and open the
 monitor. The three numbers that matter — how much stack the TLS handshake
 really needed, how low the heap went, how long the ticket took — are all there. So is
@@ -400,7 +413,8 @@ pio run --target upload
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
 | `[PRINT ] EE  Transfer failed` | The connection dropped mid-body; the partial ticket is discarded rather than printed |
 | `[PRINT ] EE  Download stalled` | The body stopped arriving for 60 s with the connection still open — a stalled server or a WiFi drop the socket never noticed. The attempt is abandoned and retried |
-| `[PRINT ] EE  No result after 30min` | The print job hung where no timeout reaches; the board restarts, the ticket stays due, and the boot report says `TIMED OUT` |
+| `[PRINT ] EE  No result after 30min` | The print job hung where no timeout reaches; the board restarts, the ticket stays due, the boot report says `TIMED OUT`, and the next attempt waits out the backoff |
+| `[PRINT ] WW  Last attempt, …: INTERRUPTED` | The board reset during the job — the reset reason on the line above says why, `brownout` being the usual one. The ticket is held for the backoff interval rather than reprinted at once |
 | `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |
 | `[PRINT ] EE  Checksum mismatch` | The ticket data was corrupted in transit; the adler32 trailer did not match |
 | `[USB-PD] EE  PD controller unreachable` | Three failed VOUT reads in a row — the I²C link to the AP33772S is down, not just the supply |
