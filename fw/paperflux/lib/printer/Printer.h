@@ -18,7 +18,8 @@ public:
   // ticket prints with the factory heat settings instead of ours.
   void configure();
 
-  // Download a PNG from url (HTTP or HTTPS), decode it, and print it.
+  // Download a PNG from an HTTPS url, decode it, and print it. Plain HTTP is
+  // refused: the connection is TLS, verified against RootCA.h.
   // Returns true on success.
   bool printUrl(const char* url);
 

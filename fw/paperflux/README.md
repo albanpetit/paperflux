@@ -84,8 +84,11 @@ The toolchain, the ESP32 platform and the libraries listed in
 
 Dependencies pulled from the registry:
 
-- `adafruit/Adafruit Thermal Printer Library @ ^1.4.1`
-- `nodaoli/ArduinoUZlib @ ^1.0.2` — software DEFLATE for the PNG decoder
+- `adafruit/Adafruit Thermal Printer Library @ 1.4.1`
+- `nodaoli/ArduinoUZlib @ 1.0.2` — software DEFLATE for the PNG decoder
+
+Both are pinned to exact versions, so a rebuild reproduces the ELF a core dump
+was taken with.
 
 ---
 
@@ -118,7 +121,7 @@ treat a flashed board as holding the password.
 
 ### 2. Ticket URL
 
-Set in [src/main.cpp](src/main.cpp#L122):
+Set in [src/main.cpp](src/main.cpp#L197):
 
 ```cpp
 #define TICKET_URL "https://paperflux.albanpetit.com/ticket/albanpetit"
