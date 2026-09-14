@@ -70,10 +70,10 @@ typedef enum
   STARTED_MSK   = 1 << 0,     // 0000 0001
   READY_MSK     = 1 << 1,     // 0000 0010
   NEWPDO_MSK    = 1 << 2,     // 0000 0100
-  UVP_MSK       = 1 << 3,     // 0001 0000
-  OVP_MSK       = 1 << 4,     // 0010 0000
-  OCP_MSK       = 1 << 5,     // 0100 0000
-  OTP_MSK       = 1 << 6      // 1000 0000
+  UVP_MSK       = 1 << 3,     // 0000 1000
+  OVP_MSK       = 1 << 4,     // 0001 0000
+  OCP_MSK       = 1 << 5,     // 0010 0000
+  OTP_MSK       = 1 << 6      // 0100 0000
 } AP33772_MASK;
 
 //DONE
@@ -141,6 +141,8 @@ public:
   bool setOutput(uint8_t flag);
 
   // Monitor functions — all return -1 if the I2C transaction fails
+  // STATUS clears on read: each call returns what was latched since the last.
+  int readStatus();
   int readVoltage();
   int readVREQ();
   int readIREQ();

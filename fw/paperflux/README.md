@@ -293,11 +293,15 @@ Every attempt therefore records itself in NVS, and the next boot replays it:
 [PRINT ] ..  Last attempt, 2026-09-14 16:55:51 UTC: printed after 159s
 [PRINT ] ..    stack 5136 of 16384 bytes used, 11248 free
 [PRINT ] ..    lowest free heap that boot: 70068 bytes
+[PRINT ] ..    PD protection during the job: none
 ```
 
 Print on the external supply, then plug the board into a laptop and open the
 monitor. The three numbers that matter — how much stack the TLS handshake
-really needed, how low the heap went, how long the ticket took — are all there.
+really needed, how low the heap went, how long the ticket took — are all there. So is
+any protection the PD controller tripped: `UVP` means the supply sagged below
+80 % of the negotiated voltage while the head fired. A job that ends with VOUT
+gone is recorded as failed, and the ticket stays due.
 
 ---
 
@@ -397,6 +401,8 @@ pio run --target upload
 | `[USB-PD] WW  VOUT left the … target` | The output went away after a successful negotiation — the supply was unplugged, or a protection opened the switch; the loop renegotiates before printing |
 | `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
 | `[MAIN  ] EE  No USB-PD power` | Renegotiation failed, so the printer has no VOUT; the ticket is held, not marked as printed |
+| `[PRINT ] WW  PD protection tripped during the job` | The AP33772S latched UVP, OVP, OCP or OTP mid-print and opened VOUT — `UVP` points at a supply that cannot hold the print head |
+| `[PRINT ] EE  VOUT lost during the job` | The printer lost power mid-ticket; the ticket is held and retried instead of being marked as printed |
 | `[SCHED ] EE  NVS write failed` | Flash wear or a full NVS partition — the schedule is held in RAM and a reboot will reprint |
 | Nothing prints, no error | Interval not elapsed; the log line `Next print in …` shows the remaining time |
 | Faint or streaky output | Tune `HEAT_TIME` / `DOT_PRINT_TIME_MS` — see [Printer tuning](#5-printer-tuning) |

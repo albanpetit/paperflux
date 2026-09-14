@@ -36,10 +36,9 @@ Scheduler scheduler(SCHED_WEEKS(1));
 // boot — print on the bench supply, plug into a laptop afterwards, and the run
 // reports itself.
 
-#define REPORT_VERSION 1
+#define REPORT_VERSION 2
 
-// Stored in PrintReport::result. 0 and 1 are what the field held when it was a
-// plain `ok` flag, so reports already in NVS still read correctly.
+// Stored in PrintReport::result.
 enum : uint8_t {
   RESULT_FAILED    = 0,
   RESULT_PRINTED   = 1,
@@ -49,6 +48,7 @@ enum : uint8_t {
 struct PrintReport {
   uint8_t  version;
   uint8_t  result;
+  uint8_t  pdFaults;     // STATUS protection bits latched during the job, 0xFF if unreadable
   uint32_t durationMs;
   uint32_t stackUsed;    // 0 when the job timed out — the task never measured
   uint32_t stackFree;
@@ -56,12 +56,13 @@ struct PrintReport {
   int64_t  when;         // unix time of the attempt, 0 if the clock was unset
 };
 
-static void _saveReport(uint8_t result, uint32_t durationMs,
+static void _saveReport(uint8_t result, int pdFaults, uint32_t durationMs,
                         uint32_t stackUsed, uint32_t stackFree) {
   time_t now = 0;
   time(&now);
   const PrintReport r = {
-    REPORT_VERSION, result, durationMs, stackUsed, stackFree,
+    REPORT_VERSION, result, (uint8_t)(pdFaults < 0 ? 0xFF : pdFaults), durationMs,
+    stackUsed, stackFree,
     ESP.getMinFreeHeap(), (int64_t)now
   };
 
@@ -101,6 +102,10 @@ static void _logLastReport() {
     Log::info("PRINT", "  stack %u of %u bytes used, %u free",
               r.stackUsed, r.stackUsed + r.stackFree, r.stackFree);
   Log::info("PRINT", "  lowest free heap that boot: %u bytes", r.heapMinEver);
+
+  char faults[24];
+  UsbPD::formatFaults(r.pdFaults == 0xFF ? -1 : r.pdFaults, faults, sizeof(faults));
+  Log::info("PRINT", "  PD protection during the job: %s", faults);
 }
 
 // ── Print job ────────────────────────────────────────────────────────────────
@@ -165,6 +170,10 @@ bool printJob() {
   // the task has signalled completion — or restart the board if it never does.
   PrintArg arg = { TICKET_URL, done, false, 0 };
 
+  // STATUS clears on read: drain what earlier events left latched, so the read
+  // after the job reports only what the job itself tripped.
+  pd.readFaults();
+
   if (xTaskCreateStatic(_printTask, "print", sizeof(_printStack) / sizeof(StackType_t),
                         &arg, 1, _printStack, &_printTaskTcb) == nullptr) {
     // Without this check a failed task creation left the semaphore ungiven and
@@ -181,7 +190,7 @@ bool printJob() {
     // and done, and whatever it has open would leak. Restart instead. The
     // schedule lives in NVS, so the ticket stays due and is retried after boot.
     Log::error("PRINT", "No result after %lumin — restarting", PRINT_TIMEOUT_MS / 60000);
-    _saveReport(RESULT_TIMED_OUT, millis() - startMs, 0, 0);
+    _saveReport(RESULT_TIMED_OUT, pd.readFaults(), millis() - startMs, 0, 0);
     delay(100);  // give the console a chance to flush the line above
     esp_restart();
   }
@@ -194,9 +203,27 @@ bool printJob() {
   if (arg.stackFree < 8192)
     Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
 
-  _saveReport(arg.ok ? RESULT_PRINTED : RESULT_FAILED, elapsedMs, used, arg.stackFree);
+  // A protection trip opens VOUT mid-ticket — UVP, when the print head drags
+  // the supply down, is the likely one — and the printer simply stops.
+  int faults = pd.readFaults();
+  if (faults > 0) {
+    char names[24];
+    UsbPD::formatFaults(faults, names, sizeof(names));
+    Log::warn("PRINT", "PD protection tripped during the job: %s", names);
+  }
 
-  return arg.ok;
+  // printUrl() cannot see the printer lose power — the UART takes the bytes
+  // either way — so a job that ends with VOUT gone did not put a whole ticket
+  // on paper, whatever it reported. Hold the ticket rather than mark it done.
+  bool ok = arg.ok;
+  if (ok && !pd.isPowered()) {
+    Log::error("PRINT", "VOUT lost during the job — ticket not counted");
+    ok = false;
+  }
+
+  _saveReport(ok ? RESULT_PRINTED : RESULT_FAILED, faults, elapsedMs, used, arg.stackFree);
+
+  return ok;
 }
 
 // ── Retry policy ─────────────────────────────────────────────────────────────

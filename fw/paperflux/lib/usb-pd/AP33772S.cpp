@@ -142,6 +142,16 @@ bool AP33772S::setFixPDO(int pdoIndex, int max_current)
 }
 
 /**
+ * @brief Read the STATUS register, which clears on read
+ * @return register value (AP33772_MASK bits)
+ */
+int AP33772S::readStatus()
+{
+    if (!i2c_read(AP33772S_ADDRESS, CMD_STATUS, 1)) return -1;
+    return readBuf[0];
+}
+
+/**
  * @brief Read VOUT, downstream of the MOS switches — not VBUS
  * @return voltage in mV
  */

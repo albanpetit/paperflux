@@ -108,3 +108,20 @@ bool UsbPD::isPowered() {
   return false;
 }
 
+
+int UsbPD::readFaults() {
+  int status = _controller.readStatus();
+  if (status < 0) return -1;
+  return status & (UVP_MSK | OVP_MSK | OCP_MSK | OTP_MSK);
+}
+
+void UsbPD::formatFaults(int faults, char* buf, size_t len) {
+  if (!buf || len == 0) return;
+  if (faults < 0)  { snprintf(buf, len, "unreadable"); return; }
+  if (faults == 0) { snprintf(buf, len, "none");       return; }
+  snprintf(buf, len, "%s%s%s%s",
+           (faults & UVP_MSK) ? "UVP " : "", (faults & OVP_MSK) ? "OVP " : "",
+           (faults & OCP_MSK) ? "OCP " : "", (faults & OTP_MSK) ? "OTP " : "");
+  size_t n = strlen(buf);
+  if (n > 0 && buf[n - 1] == ' ') buf[n - 1] = '\0';
+}

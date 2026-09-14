@@ -27,6 +27,16 @@ public:
   // begin() renegotiates from scratch instead of trusting a dead session.
   bool isPowered();
 
+  // Protection events (UVP, OVP, OCP, OTP) the controller latched since the
+  // previous call, as STATUS bits; each one opens the VOUT switch. STATUS
+  // clears on read, so one call before a job and one after isolate what the
+  // job itself tripped. -1 if the controller does not answer.
+  int readFaults();
+
+  // Names the bits set in a readFaults() value: "UVP OCP", "none", or
+  // "unreadable" for -1.
+  static void formatFaults(int faults, char* buf, size_t len);
+
 private:
   static const int MAX_TARGETS = 8;
   PDORequest _targets[MAX_TARGETS];
