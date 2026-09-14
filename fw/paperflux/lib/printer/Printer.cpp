@@ -172,7 +172,8 @@ static int _collectIdat(const uint8_t* png, int pngLen, uint8_t* dst) {
 }
 
 // Apply PNG row filter in-place. prev = previous reconstructed row (zeros for row 0).
-static void _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n) {
+// Returns false for a filter type PNG does not define.
+static bool _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n) {
   switch (f) {
     case 0: break;
     case 1: for (int i=1; i<n; i++) row[i] += row[i-1]; break;
@@ -188,7 +189,10 @@ static void _pngFilterRecon(uint8_t f, uint8_t* row, const uint8_t* prev, int n)
         int p = a+b-c, pa = abs(p-a), pb = abs(p-b), pc = abs(p-c);
         row[i] += (pa<=pb && pa<=pc) ? a : (pb<=pc) ? b : c;
       } break;
+    default:
+      return false;
   }
+  return true;
 }
 
 // Send one bitmap strip via HardwareSerial using RTOS-friendly delay().
@@ -368,6 +372,7 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   int rowFill  = 0;
   int y        = 0, stripRow = 0;
   int res      = TINF_OK;
+  bool badFilter = false;
 
   do {
     d.dest_start = chunk;
@@ -383,7 +388,14 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
 
       if (rowFill == rowTotal) {
         uint8_t* pixels = rowBuf + 1;
-        _pngFilterRecon(rowBuf[0], pixels, prevRow, rowBytes);
+        if (!_pngFilterRecon(rowBuf[0], pixels, prevRow, rowBytes)) {
+          // Leaving the row unfiltered would put garbage on paper, and the
+          // checksum would vouch for it: the fault is in the image itself,
+          // not in transit.
+          Log::error("PRINT", "Unknown filter type %u on row %d", rowBuf[0], y);
+          badFilter = true;
+          break;
+        }
         memcpy(prevRow, pixels, rowBytes);
 
         uint8_t* dst = strip + stripRow * lineBytes;
@@ -404,7 +416,7 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
         }
       }
     }
-  } while (res == TINF_OK && y < height);
+  } while (res == TINF_OK && y < height && !badFilter);
 
   // The rows can run out on a call that returned TINF_OK — it happens whenever
   // the decompressed size lands exactly on a chunk boundary, so at 384px wide
@@ -412,7 +424,7 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   // checksum entirely for those tickets. Drain the tail so the stream reaches
   // TINF_DONE and the adler32 is actually compared, bounded in case a malformed
   // image declares fewer rows than it carries data.
-  for (int drain = 0; res == TINF_OK && drain < PNG_MAX_DRAIN_CHUNKS; drain++) {
+  for (int drain = 0; res == TINF_OK && !badFilter && drain < PNG_MAX_DRAIN_CHUNKS; drain++) {
     d.dest_start = chunk;
     d.dest       = chunk;
     d.dest_limit = chunk + sizeof(chunk);
@@ -422,6 +434,7 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   free(dict); free(idatBuf);
   free(strip); free(rowBuf); free(prevRow);
 
+  if (badFilter) return false;
   if (res == TINF_CHKSUM_ERROR) {
     Log::error("PRINT", "Checksum mismatch — the ticket data was corrupted in transit");
     return false;
