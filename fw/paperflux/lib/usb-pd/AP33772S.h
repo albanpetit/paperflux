@@ -166,6 +166,7 @@ private:
   const char* displayEPRVoltageMin(unsigned int voltage_min);
   const char* displayCurrentRange(unsigned int current_max);
   int currentMap(int current);
+  int minCurrentCode(int current);
 };
 
 

@@ -238,10 +238,27 @@ int AP33772S::currentMap(int current)
  * @param minCurrentMA minimum acceptable current in mA (e.g. 2000 for 2A)
  * @return 1-based PDO index if found, -1 otherwise
  */
+/**
+ * @brief Smallest CURRENT_MAX code whose current covers a requirement
+ * @param current minimum current in mA
+ * @return value from 0 to 15, -1 above 5A or for a negative input
+ *
+ * currentMap() rounds down, which suits a request — never ask for more than
+ * wanted — but not a requirement: matched through it, 2100mA was met by a
+ * 2.00A profile. Same table, rounded up.
+ */
+int AP33772S::minCurrentCode(int current)
+{
+  if (current < 0 || current > 5000) return -1;
+  if (current <= 1000) return 0;
+  int code = (current - 1000 + 249) / 250;  // 1: 1.25A … 14: 4.50A
+  return code > 14 ? 15 : code;             // nothing between 4.50A and 5A
+}
+
 int AP33772S::findFixedPDO(int targetVoltageMV, int minCurrentMA)
 {
-  int minCurrentCode = currentMap(minCurrentMA);
-  if (minCurrentCode < 0) return -1; // invalid current argument
+  int minCode = minCurrentCode(minCurrentMA);
+  if (minCode < 0) return -1; // invalid current argument, or above 5A
 
   for (int i = 0; i < MAX_PDO_ENTRIES; i++) {
     // Skip empty entries
@@ -261,7 +278,7 @@ int AP33772S::findFixedPDO(int targetVoltageMV, int minCurrentMA)
       continue;
 
     // Check that the PDO supports at least minCurrentMA
-    if ((int)SRC_SPRandEPRpdoArray[i].fixed.current_max < minCurrentCode)
+    if ((int)SRC_SPRandEPRpdoArray[i].fixed.current_max < minCode)
       continue;
 
     return i + 1; // 1-based index expected by setFixPDO()
