@@ -157,18 +157,18 @@ int AP33772S::readVoltage()
  */
 int AP33772S::readVREQ()
 {
-    if (!i2c_read(AP33772S_ADDRESS, CMD_VREQ, 1)) return -1;
-    return readBuf[0] * 50; // I2C read return 50mV/LSB
+    if (!i2c_read(AP33772S_ADDRESS, CMD_VREQ, 2)) return -1;
+    return ((readBuf[1] << 8) | readBuf[0]) * 50; // 16-bit register, 50mV/LSB
 }
 
 /**
- * @brief Read IREQ The latest requested voltage negotiated with the source
+ * @brief Read IREQ The latest requested current negotiated with the source
  * @return current in mA
  */
 int AP33772S::readIREQ()
 {
-    if (!i2c_read(AP33772S_ADDRESS, CMD_IREQ, 1)) return -1;
-    return readBuf[0] * 10; // I2C read return 10mA/LSB
+    if (!i2c_read(AP33772S_ADDRESS, CMD_IREQ, 2)) return -1;
+    return ((readBuf[1] << 8) | readBuf[0]) * 10; // 16-bit register, 10mA/LSB
 }
 
 const char* AP33772S::displaySPRVoltageMin(unsigned int voltage_min) {
