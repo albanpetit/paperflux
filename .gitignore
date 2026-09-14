@@ -28,6 +28,8 @@ _autosave-*
 fp-info-cache
 ~*.lck
 \#auto_saved_files#
+# Local history snapshots (KiCad 9+)
+.history/
 
 # Netlist files (exported from Eeschema)
 *.net
@@ -39,3 +41,15 @@ fp-info-cache
 # Exported BOM files
 *.xml
 *.csv
+
+## freecad gitignore
+# Backup files (legacy numbered and timestamped)
+*.FCBak
+*.FCStd[0-9]*
+
+# Macro caches
+__pycache__/
+*.pyc
+
+## macOS alias to the local media folder
+/media
