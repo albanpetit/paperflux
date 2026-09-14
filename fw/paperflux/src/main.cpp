@@ -243,17 +243,22 @@ static void _holdTicket(const char* why) {
 // firmware carried on printing, in which case no reset is recorded at all.
 static const char* _resetReason() {
   switch (esp_reset_reason()) {
-    case ESP_RST_POWERON:   return "power-on";
-    case ESP_RST_EXT:       return "external reset";
-    case ESP_RST_SW:        return "software restart";
-    case ESP_RST_PANIC:     return "panic or exception";
-    case ESP_RST_INT_WDT:   return "interrupt watchdog";
-    case ESP_RST_TASK_WDT:  return "task watchdog";
-    case ESP_RST_WDT:       return "other watchdog";
-    case ESP_RST_DEEPSLEEP: return "deep sleep wake";
-    case ESP_RST_BROWNOUT:  return "brownout — supply sagged";
-    case ESP_RST_SDIO:      return "SDIO";
-    default:                return "unknown";
+    case ESP_RST_POWERON:    return "power-on";
+    case ESP_RST_EXT:        return "external reset";
+    case ESP_RST_SW:         return "software restart";
+    case ESP_RST_PANIC:      return "panic or exception";
+    case ESP_RST_INT_WDT:    return "interrupt watchdog";
+    case ESP_RST_TASK_WDT:   return "task watchdog";
+    case ESP_RST_WDT:        return "other watchdog";
+    case ESP_RST_DEEPSLEEP:  return "deep sleep wake";
+    case ESP_RST_BROWNOUT:   return "brownout — supply sagged";
+    case ESP_RST_PWR_GLITCH: return "power glitch — supply sagged";
+    case ESP_RST_CPU_LOCKUP: return "CPU lockup (double exception)";
+    case ESP_RST_USB:        return "USB peripheral (e.g. after flashing)";
+    case ESP_RST_JTAG:       return "JTAG";
+    case ESP_RST_EFUSE:      return "efuse error";
+    case ESP_RST_SDIO:       return "SDIO";
+    default:                 return "unknown";
   }
 }
 

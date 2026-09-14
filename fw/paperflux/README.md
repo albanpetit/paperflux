@@ -317,8 +317,10 @@ survive the reset.
 cause is the print head firing on a supply that cannot hold it, and powering the
 board from a laptop port rather than a PD charger is the common way to get there
 (the single USB-C connector carries both the PD contract and the USB data, so
-the host you monitor from is also the source). `panic or exception` and
-`task watchdog` point at firmware instead. `power-on` means the board never
+the host you monitor from is also the source). `power glitch` is the same story
+caught by the glitch detector instead. `panic or exception` and
+`task watchdog` point at firmware instead. `USB peripheral` is the reset esptool triggers when
+flashing. `power-on` means the board never
 reset at all, and the port simply went away under the monitor while the firmware
 kept printing.
 
