@@ -10,7 +10,7 @@
 // readVoltage() returns -1 on a NACK or a short read, which says nothing about
 // the supply. Give the bus this many extra tries before concluding the output
 // is gone, since concluding it costs a full renegotiation.
-#define VBUS_READ_RETRIES 2
+#define VOUT_READ_RETRIES 2
 
 UsbPD::UsbPD(std::initializer_list<PDORequest> targets)
   : _numTargets(0), _targetVoltage(0), _ready(false)
@@ -81,7 +81,7 @@ bool UsbPD::isPowered() {
   if (!_ready) return false;
 
   int vmeas = -1;
-  for (int attempt = 0; attempt <= VBUS_READ_RETRIES; attempt++) {
+  for (int attempt = 0; attempt <= VOUT_READ_RETRIES; attempt++) {
     vmeas = _controller.readVoltage();
     if (vmeas >= 0) break;
     // A failed read is a bus problem, not a power problem: retry rather than
