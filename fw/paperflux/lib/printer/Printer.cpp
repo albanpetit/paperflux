@@ -451,6 +451,12 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
         } else {
           memcpy(dst, pixels, lineBytes);
         }
+        // PNG leaves the bits past the image width unspecified, and encoders
+        // pad with zeros, which the inversion turns black: an image narrower
+        // than a whole byte multiple printed stray dots down its right edge.
+        // A cropped row is always 384 dots, a whole number of bytes.
+        if (printW % 8)
+          dst[lineBytes - 1] &= (uint8_t)(0xFF << (8 - printW % 8));
         stripRow++;
         y++;
         rowFill = 0;
