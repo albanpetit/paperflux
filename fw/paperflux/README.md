@@ -18,7 +18,9 @@ ESP32-C3.
 2. Negotiate USB-C PD power — 9 V @ 2 A preferred, 5 V @ 2 A fallback
 3. Connect to WiFi, retrying after 5, 10, 20 and 40 s, then every 60 s, until
    it succeeds
-4. Initialise the thermal printer (UART1 @ 9600 baud)
+4. Open the thermal printer's UART (UART1 @ 9600 baud). Its settings are pushed
+   before the first ticket, no sooner than 2 s after VOUT came up — the
+   printer drops commands while it boots
 5. Sync the clock over NTP — required before any HTTPS fetch, since the
    certificate's validity dates are checked against the system time
 
@@ -285,7 +287,7 @@ Logs are tagged and levelled by [lib/logger/Log.h](lib/logger/Log.h) —
 [MAIN  ] ..  Boot — last reset: power-on
 [USB-PD] OK  Voltage OK (9V)
 [WIFI  ] OK  IP=192.168.1.42  RSSI=-58dBm
-[PRINT ] OK  Printer ready
+[PRINT ] OK  UART ready
 [NTP   ] OK  2026-09-03 20:11:04 UTC
 [SCHED ] ..  Next print in 6d 4h 12m
 ```

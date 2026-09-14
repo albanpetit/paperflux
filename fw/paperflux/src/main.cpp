@@ -150,6 +150,39 @@ static void _restoreLastAttempt() {
   }
 }
 
+// ── Printer power ────────────────────────────────────────────────────────────
+// The printer keeps its settings in RAM. Whenever VOUT comes up — at boot or
+// after a renegotiation — it cold-starts with the factory heat settings, and
+// ours have to be pushed again once it listens.
+//
+// How long the printer needs after its supply comes up before it listens.
+// Adafruit_Thermal::begin() means to wait half a second for this, but the
+// wake() it calls right after resets that timeout to zero, so the reset and
+// heat commands go out at once and a printer still booting drops them.
+#define PRINTER_COLD_BOOT_MS 2000
+
+static uint32_t _poweredAtMs       = 0;      // millis() when VOUT was last brought up
+static bool     _printerConfigured = false;  // settings pushed since then
+
+// Returns true when the printer has power and our settings. The boot wait
+// used to apply to renegotiations only: at boot the settings went out as soon
+// as WiFi had connected, which can take under a second, and the first ticket
+// came out with the factory heat settings.
+static bool _ensurePower() {
+  if (!pd.isPowered()) {
+    _printerConfigured = false;
+    if (!pd.begin()) return false;
+    _poweredAtMs = millis();
+  }
+  if (!_printerConfigured) {
+    uint32_t upMs = millis() - _poweredAtMs;
+    if (upMs < PRINTER_COLD_BOOT_MS) delay(PRINTER_COLD_BOOT_MS - upMs);
+    printer.configure();
+    _printerConfigured = true;
+  }
+  return true;
+}
+
 // ── Print job ────────────────────────────────────────────────────────────────
 // printUrl() runs in a dedicated FreeRTOS task, and a semaphore blocks the loop
 // until it is done.
@@ -274,23 +307,6 @@ bool printJob() {
   return ok;
 }
 
-// Returns true when the printer actually has power. A renegotiation restores
-// VOUT, but the printer then cold-starts with its factory heat settings, so
-// its configuration has to be pushed again before anything is printed.
-// How long the printer needs after its supply comes up before it listens.
-// Adafruit_Thermal::begin() means to wait half a second for this, but the
-// wake() it calls right after resets that timeout to zero, so the reset and
-// heat commands go out at once and a printer still booting drops them.
-#define PRINTER_COLD_BOOT_MS 2000
-
-static bool _ensurePower() {
-  if (pd.isPowered()) return true;
-  if (!pd.begin())    return false;
-  delay(PRINTER_COLD_BOOT_MS);
-  printer.configure();
-  return true;
-}
-
 // ── Boot diagnostics ─────────────────────────────────────────────────────────
 // A print that kills the board takes the USB CDC port down with it, so the
 // serial log just stops. The reset reason on the next boot is what separates a
@@ -329,11 +345,13 @@ void setup() {
   Log::info("MAIN", "Boot — last reset: %s", _resetReason());
   _restoreLastAttempt();
 
-  if (!pd.begin())
+  if (pd.begin())
+    _poweredAtMs = millis();
+  else
     Log::error("MAIN", "USB-PD negotiation failed — printer is likely unpowered");
 
   network.ensureConnected(); // blocks until WiFi, backing off up to 60 s between attempts
-  printer.begin();
+  printer.begin();  // UART only — _ensurePower() configures before the first ticket
 
   // NTP must be synced before the first HTTPS fetch: the certificate validity
   // window is checked against the system clock (see _leafCurrent() in Printer).

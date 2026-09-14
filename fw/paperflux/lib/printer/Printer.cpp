@@ -495,13 +495,13 @@ void Printer::begin() {
   // is running, and without the ring every write() blocks on the 128-byte FIFO.
   _serial.setTxBufferSize(UART_TX_BUFFER);
   _serial.begin(PRINT_BAUD, SERIAL_8N1, 10, 4); // RX=GPIO10, TX=GPIO4
-  configure();
-  Log::ok("PRINT", "Printer ready");
+  Log::ok("PRINT", "UART ready");
 }
 
 void Printer::configure() {
   _printer.begin();
   _printer.setHeatConfig(HEAT_DOTS, HEAT_TIME, HEAT_INTERVAL);
+  Log::ok("PRINT", "Printer settings pushed");
 }
 
 bool Printer::printUrl(const char* url) {

@@ -9,13 +9,13 @@ public:
   // UART1: RX=GPIO10, TX=GPIO4 @ 9600 baud
   Printer();
 
-  // Initialize the UART and the thermal printer controller.
+  // Open the UART. Sends nothing: the printer may not be powered yet.
   void begin();
 
   // Push the controller settings (reset, heat configuration). The printer
   // keeps them in RAM, so they are lost whenever its power is cut: call this
-  // again after the PD output has been renegotiated, or the ticket prints
-  // with the factory heat settings instead of ours.
+  // each time VOUT comes up, once the printer has had time to boot, or the
+  // ticket prints with the factory heat settings instead of ours.
   void configure();
 
   // Download a PNG from url (HTTP or HTTPS), decode it, and print it.
