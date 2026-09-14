@@ -1,362 +1,233 @@
-# PaperFlux - GitHub Stats Thermal Printer Ticket Generator
+# PaperFlux — Web Service
 
-A web service that generates thermal printer-style tickets displaying GitHub user statistics. Perfect for creating physical printouts of your GitHub activity on thermal receipt printers (384px width).
+Renders a GitHub user's statistics as a thermal-printer ticket: a PNG 384 px wide,
+pure black and white, ready to be printed by the [PaperFlux board](../fw/).
 
-## Features
+In production, it runs at `https://paperflux.albanpetit.com`.
 
-- **GitHub Statistics**: Displays user profile, repositories, commits, stars, forks, and more
-- **7-Day Activity**: Shows commit activity and contributions over the last week
-- **GraphQL Integration**: Uses GitHub's GraphQL API for accurate contribution metrics
-- **Thermal Printer Format**: Generates 384px wide black & white images optimized for thermal printers
-- **Docker Support**: Easy deployment with Docker and Docker Compose
-- **RESTful API**: Simple HTTP endpoints for generating tickets
+---
 
-## Prerequisites
+## The ticket
 
-- Docker and Docker Compose (recommended)
-- OR Ruby 3.2+ with Chromium/Chrome browser
-- GitHub Personal Access Token
+From top to bottom:
 
-## Quick Start with Docker
+1. Header: GitHub logo, "Profile Stats", date
+2. User bio, truncated to 100 characters
+3. **Total stars** across all public repositories, with a progress bar towards a goal
+   of 1.5× the current count (at least 100)
+4. Followers, public repositories, total forks
+5. **Commits (7 days)**: bar chart of daily contributions, today included
+6. **Activity (7 days)**: commits, pushes, pull requests, issues, reviews
+7. **Top languages**: the 5 most frequent primary languages among the repositories
+8. **Top repositories**: the 3 most starred, with stars, forks, size and age
+9. Footer: `@username`, profile URL, generation time
 
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd web
-   ```
+---
 
-2. **Configure environment variables**
-   ```bash
-   cp .env.example .env
-   ```
+## How it works
 
-3. **Edit `.env` and add your GitHub token**
-   ```bash
-   GITHUB_TOKEN=your_github_token_here
-   ```
-
-   Get a GitHub token at: https://github.com/settings/tokens
-   Required scopes: `public_repo`, `read:user`
-
-4. **Build and run with Docker Compose**
-   ```bash
-   docker-compose up -d
-   ```
-
-5. **Access the service**
-   ```bash
-   # Health check
-   curl http://localhost:4568/health
-
-   # Generate a ticket for a GitHub user
-   curl http://localhost:4568/ticket/torvalds > ticket.png
-
-   # Preview HTML in browser
-   open http://localhost:4568/preview/torvalds
-   ```
-
-## API Endpoints
-
-### `GET /`
-Returns service information and available endpoints.
-
-**Response:**
-```json
-{
-  "service": "PaperFlux",
-  "description": "GitHub stats thermal printer ticket generator",
-  "endpoints": {
-    "/ticket/:username": "Generate a ticket image for a GitHub user",
-    "/ticket/:username.png": "Same as above (explicit PNG format)",
-    "/preview/:username": "Preview the HTML template (for debugging)",
-    "/health": "Health check endpoint"
-  }
-}
+```text
+GET /ticket/:username
+  │
+  ├─ GithubClient      REST:    user, repositories (all pages), public events (up to 300)
+  │  lib/github_client.rb  GraphQL: contributionsCollection for the last 7 days
+  │
+  ├─ ERB template      templates/ticket.html.erb
+  │
+  ├─ TicketGenerator   headless Chromium (Ferrum), 384 px viewport, full-page screenshot
+  │  lib/ticket_generator.rb
+  │
+  └─ MiniMagick        resize to 384 px, grayscale, 50 % threshold, 1-bit PNG
 ```
 
-### `GET /health`
-Health check endpoint for monitoring.
+- **Commit figures** come from GraphQL, because public events do not reliably
+  report how many commits a push carries. If the GraphQL query fails, the
+  service counts public events instead.
+- **The Chromium instance** is started on the first request and reused for later
+  ones. It is shut down with the process.
+- **The 7-day window** is based on the server's local date. In the container,
+  that date is UTC.
 
-**Response:**
-```json
-{"status": "ok"}
-```
+### Contract with the firmware
 
-### `GET /ticket/:username`
-Generate a thermal printer ticket PNG image for a GitHub user.
+The firmware accepts a **1-bit, grayscale or paletted, non-interlaced PNG of at most
+32 KB** and crops anything wider than 384 px. This service produces exactly that.
+A typical ticket is about 8 KB. Any change to the image pipeline must keep
+producing this format.
 
-**Parameters:**
-- `username` (path): GitHub username
+---
 
-**Response:**
-- Content-Type: `image/png`
-- Cache-Control: `public, max-age=300`
+## API
 
-**Example:**
+| Endpoint | Response |
+|---|---|
+| `GET /` | JSON: service name and endpoint list |
+| `GET /health` | JSON `{"status":"ok"}`. Used by Docker and Kamal health checks |
+| `GET /ticket/:username` | `image/png`, the ticket. `Cache-Control: public, max-age=300` |
+| `GET /ticket/:username.png` | Same as above |
+| `GET /preview/:username` | `text/html`, the ticket template before rasterisation |
+| `GET /debug/:username` | JSON, raw event counts and computed weekly figures |
+
+Errors are JSON:
+
+| Status | Cause |
+|---|---|
+| `400` | Username does not match `^[a-zA-Z0-9_-]{1,39}$` |
+| `404` | Unknown GitHub user, or unknown route |
+| `500` | Rendering failed. The backtrace is in the server log |
+
 ```bash
-curl http://localhost:4568/ticket/torvalds > torvalds.png
+curl http://localhost:4568/ticket/torvalds > ticket.png
+open http://localhost:4568/preview/torvalds
 ```
 
-### `GET /ticket/:username.png`
-Same as `/ticket/:username`
+---
 
-### `GET /preview/:username`
-Preview the HTML template in browser (useful for debugging).
+## Configuration
 
-**Parameters:**
-- `username` (path): GitHub username
+Environment variables, read from `.env` (copy [.env.example](.env.example)):
 
-**Response:**
-- Content-Type: `text/html`
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `GITHUB_TOKEN` | yes | — | GitHub token (scopes `public_repo`, `read:user`). GraphQL rejects unauthenticated calls, and REST allows only 60 requests/hour without it |
+| `SESSION_SECRET` | yes | — | Rack session secret. The app **refuses to start** (`KeyError`) without it. Generate with `openssl rand -hex 64` |
+| `PORT` | no | `4568` | Listening port |
+| `RACK_ENV` | no | `production` | `development` shows exceptions in responses |
+| `WEB_CONCURRENCY` | no | `2` | Puma workers, read by [config/puma.rb](config/puma.rb) |
+| `PUMA_THREADS` | no | `5` | Threads per worker, read by [config/puma.rb](config/puma.rb) |
+| `CHROME_PATH` | no | auto | Chromium binary. Set to `/usr/bin/chromium` in the image |
 
-**Example:**
-```
-http://localhost:4568/preview/torvalds
-```
+> [!NOTE]
+> `app.rb` loads `.env` with `Dotenv.overload`, so **values in `.env` take
+> precedence over variables already set in the environment**.
 
-### `GET /debug/:username`
-Debug endpoint showing raw GitHub API data and computed statistics.
+`config/puma.rb` is loaded by `start.sh` in production and by Kamal. The Docker
+image's default command starts Puma without it, in single mode.
 
-**Response:**
-```json
-{
-  "total_events": 300,
-  "push_events_count": 45,
-  "week_push_events_count": 12,
-  "total_commits_in_week": 28,
-  ...
-}
-```
+---
 
-## Manual Installation (Without Docker)
+## Running locally
 
-### System Dependencies
+### With Docker Compose
 
-**Ubuntu/Debian:**
 ```bash
-sudo apt-get update
-sudo apt-get install -y chromium chromium-driver imagemagick libmagickwand-dev
+cp .env.example .env    # fill in GITHUB_TOKEN and SESSION_SECRET
+docker compose up -d
+docker compose logs -f
 ```
 
-**macOS:**
+[docker-compose.yml](docker-compose.yml) already sets what headless Chromium
+needs in a container: `shm_size: 512mb` and `seccomp:unconfined`. It also sets a
+2 CPU / 2 GB limit and a health check.
+
+### Without Docker
+
+Requirements: Ruby 3.3, Bundler, Chromium or Chrome, ImageMagick.
+
 ```bash
+# macOS
 brew install chromium imagemagick
-```
+# Debian / Ubuntu
+sudo apt-get install -y chromium imagemagick libmagickwand-dev
 
-### Ruby Dependencies
-
-```bash
 bundle install
+bundle exec puma -p 4568 -e development
 ```
 
-### Configuration
+`./start.sh` does the same after checking `.env`. Note that it only accepts
+tokens starting with `ghp_` or `github_pat_`. `./verify.sh` lists the missing
+system dependencies.
 
-1. Copy `.env.example` to `.env`
-2. Add your GitHub token to `.env`
+### Dev container
 
-### Running
+[.devcontainer/](.devcontainer/) builds the production image with the repository
+mounted, and forwards port 4568. It passes `GITHUB_TOKEN` through from the host.
+
+### Make targets
+
+| Target | Action |
+|---|---|
+| `make install` | `bundle install` |
+| `make start` / `stop` / `restart` | Local Puma via `start.sh` |
+| `make test` | Calls `/health` on localhost |
+| `make docker-up` / `docker-down` / `docker-logs` / `docker-status` | Docker Compose via `deploy.sh` |
+| `make kamal-deploy` / `kamal-logs` / `kamal-status` / `kamal-rollback` | Kamal via `kamal-deploy.sh` |
+
+---
+
+## Deployment
+
+Production is deployed with [Kamal 2](https://kamal-deploy.org), configured in
+[config/deploy.yml](config/deploy.yml):
+
+- **Image.** Built for `arm64` and pushed to `ghcr.io/albanpetit/paperflux`.
+- **Host.** A single one, reached over SSH through Cloudflare Access (`cloudflared`).
+- **Routing.** kamal-proxy routes `APP_HOST` to port 4568 and health-checks
+  `/health`. TLS is terminated by Cloudflare, so the proxy runs without SSL.
+- **Storage.** Logs and temporary files go to `/srv/apps/paperflux/{log,tmp}`
+  on the host.
+
+### From GitHub Actions
+
+| Workflow | Trigger | Does |
+|---|---|---|
+| [setup.yml](../.github/workflows/setup.yml) | manual | `kamal setup`: first-time server provisioning |
+| [deploy.yml](../.github/workflows/deploy.yml) | push to `main` touching `web/**`, or manual | `kamal proxy reboot` then `kamal deploy` |
+
+Repository secrets they need:
+
+| Secret | Used for |
+|---|---|
+| `DEPLOY_HOST`, `DEPLOY_USER` | SSH target |
+| `APP_HOST` | Public hostname routed by kamal-proxy |
+| `SSH_PRIVATE_KEY` | SSH key for `DEPLOY_USER` |
+| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | Cloudflare Access service token |
+| `GH_API_TOKEN` | Written as `GITHUB_TOKEN` to `.kamal/secrets`: the app's GitHub API token and the registry password |
+| `SESSION_SECRET` | App session secret |
+
+### From a workstation
 
 ```bash
-# Development
-bundle exec ruby app.rb
-
-# Production with Puma
-bundle exec puma -C config/puma.rb
+cp .kamal/secrets-example .kamal/secrets     # gitignored
+export DEPLOY_HOST=… DEPLOY_USER=… APP_HOST=…
+kamal deploy
 ```
 
-## Docker Configuration
+`cloudflared` must be installed and logged in. Useful aliases: `kamal logs`,
+`kamal shell`, `kamal console`.
 
-### Building the Image
-
-```bash
-docker build -t paperflux:latest .
-```
-
-### Running the Container
-
-```bash
-docker run -d \
-  --name paperflux \
-  -p 4568:4568 \
-  -e GITHUB_TOKEN=your_token_here \
-  --shm-size=512m \
-  --security-opt seccomp:unconfined \
-  paperflux:latest
-```
-
-### Docker Compose
-
-The included `docker-compose.yml` provides:
-- Automatic container restart
-- Health checks
-- Resource limits (2 CPU, 2GB RAM)
-- Logging configuration
-- Proper Chrome/Chromium configuration
-
-```bash
-# Start
-docker-compose up -d
-
-# View logs
-docker-compose logs -f
-
-# Stop
-docker-compose down
-
-# Rebuild
-docker-compose up -d --build
-```
-
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `GITHUB_TOKEN` | Yes | - | GitHub Personal Access Token |
-| `PORT` | No | 4568 | Server port |
-| `RACK_ENV` | No | production | Environment (development/production) |
-| `SESSION_SECRET` | No | (random) | Session secret key |
-| `CHROME_PATH` | No | auto | Path to Chrome/Chromium binary |
-
-## Ticket Format
-
-The generated tickets are:
-- **Width**: 384 pixels (standard thermal printer width)
-- **Format**: PNG
-- **Color**: Black & white (1-bit)
-- **Sections**:
-  - Header with GitHub logo
-  - User bio (if available)
-  - Main commit count with progress bar
-  - Followers, repos, and forks stats
-  - 7-day commit activity chart
-  - Weekly contribution summary
-  - Top programming languages
-  - Top 3 repositories (with stars, forks, size, age)
-  - Footer with username and timestamp
-
-## Printing
-
-To print on a thermal printer:
-
-1. Generate the ticket PNG
-2. Use your thermal printer's software or command-line tools
-3. For ESC/POS printers, use tools like `escpos-printer` or similar
-
-Example with CUPS:
-```bash
-lp -d thermal_printer ticket.png
-```
-
-## Production Deployment
-
-### Security Considerations
-
-1. **Environment Variables**: Never commit `.env` to version control
-2. **HTTPS**: Use a reverse proxy (nginx, Caddy) with SSL/TLS
-3. **Rate Limiting**: Implement rate limiting to prevent API abuse
-4. **Firewall**: Restrict access to the application port
-5. **Updates**: Keep dependencies and base images updated
-
-### Reverse Proxy Example (nginx)
-
-```nginx
-server {
-    listen 80;
-    server_name paperflux.example.com;
-
-    location / {
-        proxy_pass http://localhost:4568;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-### Monitoring
-
-Health check endpoint for monitoring tools:
-```bash
-curl http://localhost:4568/health
-```
-
-Docker health check is built-in and runs every 30 seconds.
+---
 
 ## Troubleshooting
 
-### Chrome/Chromium Issues
+| Symptom | Likely cause |
+|---|---|
+| `KeyError: key not found: "SESSION_SECRET"` at boot | `SESSION_SECRET` missing from `.env` or the Kamal secrets |
+| `500` on `/ticket`, Chromium errors in the log | Not enough shared memory or seccomp blocking Chromium. Keep `shm_size` and `seccomp:unconfined` |
+| `[GithubClient] GraphQL errors` in the log | Missing or invalid token. Weekly figures fall back to public events, which undercount |
+| `403` from GitHub, stats all zero | Rate limit reached (5 000 requests/hour with a token) |
+| Ticket date looks off by a few hours | The container runs in UTC |
 
-If you see Chrome-related errors:
-- Ensure `--shm-size=512m` is set (required for headless Chrome)
-- Check `--security-opt seccomp:unconfined` is enabled
-- Verify Chrome binary path with `which chromium`
+---
 
-### GitHub API Rate Limits
+## Project layout
 
-- Authenticated requests: 5,000 per hour
-- Unauthenticated: 60 per hour
-- GraphQL: 5,000 points per hour
-
-Use a GitHub token to increase rate limits.
-
-### Memory Issues
-
-Increase Docker container memory:
-```yaml
-deploy:
-  resources:
-    limits:
-      memory: 4G
-```
-
-## Development
-
-### Running Tests
-
-```bash
-bundle exec ruby test_evolution.rb
-```
-
-### Debugging
-
-Use the `/preview/:username` endpoint to see the HTML template in browser.
-
-Use the `/debug/:username` endpoint to see raw GitHub API data.
-
-### Code Structure
-
-```
-.
-├── app.rb                   # Main Sinatra application
+```text
+web/
+├── app.rb                    # Sinatra routes, validation, error handling
+├── config.ru
 ├── lib/
-│   ├── github_client.rb     # GitHub API client (REST + GraphQL)
-│   └── ticket_generator.rb  # HTML to PNG converter
-├── templates/
-│   └── ticket.html.erb      # Ticket HTML template
-├── public/
-│   └── images/
-│       └── github-logo.png  # GitHub logo
+│   ├── github_client.rb      # GitHub REST + GraphQL, statistics
+│   └── ticket_generator.rb   # ERB → Chromium screenshot → 1-bit PNG
+├── templates/ticket.html.erb # ticket layout (384 px)
+├── public/images/            # GitHub logo
 ├── config/
-│   └── puma.rb             # Puma server configuration
-├── Dockerfile              # Production Docker image
-├── docker-compose.yml      # Docker Compose configuration
-└── .env.example           # Environment variables template
+│   ├── puma.rb
+│   └── deploy.yml            # Kamal
+├── .kamal/                   # deploy hooks, secrets template
+├── .devcontainer/
+├── Dockerfile
+├── docker-compose.yml
+├── Makefile
+└── start.sh, deploy.sh, kamal-deploy.sh, verify.sh
 ```
-
-## License
-
-MIT
-
-## Credits
-
-Built with:
-- [Sinatra](http://sinatrarb.com/) - Web framework
-- [Ferrum](https://github.com/rubycdp/ferrum) - Headless Chrome driver
-- [MiniMagick](https://github.com/minimagick/minimagick) - Image processing
-- [Faraday](https://lostisland.github.io/faraday/) - HTTP client
-- [GitHub API](https://docs.github.com/en/rest) - User and repository data
-
-## Support
-
-For issues and feature requests, please open an issue on GitHub.

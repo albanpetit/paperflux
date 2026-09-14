@@ -1,134 +1,137 @@
 # PaperFlux
 
-A web service that generates thermal printer-style tickets displaying GitHub user statistics. Perfect for creating physical printouts of your GitHub activity on thermal receipt printers (384px width).
+A small USB-C board that prints your GitHub week on a thermal ticket.
 
-PaperFlux is an integrated hardware/software project combining a web application, embedded firmware, and custom electronic circuit design.
+Once a week, the board fetches a ticket rendered by the PaperFlux web service
+(stars, followers, commits of the last 7 days, top languages and repositories)
+and prints it on a 58 mm thermal printer.
 
-## Project Structure
-
-```
-paperflux/
-├── web/          # Web application (Ruby/Sinatra)
-├── fw/           # Embedded firmware (C++ with PlatformIO)
-├── ecad/         # Electronic design (KiCAD)
-├── mcad/         # Mechanical design (3D models)
-├── doc/          # Documentation and datasheets
-└── paperflux/    # Project metadata
-```
-
-## Features
-
-- **GitHub Statistics**: Displays user profile, repositories, commits, stars, forks, and more
-- **7-Day Activity**: Shows commit activity and contributions over the last week
-- **GraphQL Integration**: Uses GitHub's GraphQL API for accurate contribution metrics
-- **Thermal Printer Format**: Generates 384px wide black & white images optimized for thermal printers
-- **Docker Support**: Easy deployment with Docker and Docker Compose
-- **RESTful API**: Simple HTTP endpoints for generating tickets
-- **Custom Hardware**: ESP32-C3 based board with USB-C Power Delivery
-
-## Tech Stack
-
-### Web Application
-- **Framework**: Sinatra (Ruby)
-- **Server**: Puma
-- **Browser automation**: Ferrum (headless Chrome)
-- **Image processing**: MiniMagick (ImageMagick)
-- **APIs**: GitHub REST API + GraphQL
-- **Deployment**: Docker / Kamal
-
-### Firmware
-- **MCU**: ESP32-C3 (SparkFun Pro Micro ESP32-C3)
-- **Framework**: Arduino via PlatformIO
-- **Libraries**:
-  - Adafruit Thermal Printer Library
-  - AP33772S USB-C PD 3.1 driver
-  - NetworkHelper for WiFi management
-
-### Hardware (ECAD)
-- **Tool**: KiCAD
-- **MCU**: ESP32-C3-WROOM-02
-- **USB-C Power Delivery**: AP33772S
-- **DC-DC conversion**: AP63203
-- **PCB**: 4-layer design
-
-## Getting Started
-
-For installation, configuration, and deployment instructions, see the [Web Application README](web/README.md).
-
-**Quick start:**
-```bash
-cd web
-cp .env.example .env
-# Edit .env and add your GITHUB_TOKEN
-docker-compose up -d
-```
-
-## Documentation
-
-| Document | Description |
-|----------|-------------|
-| [web/README.md](web/README.md) | Complete web application guide |
-| [web/DEPLOYMENT.md](web/DEPLOYMENT.md) | Detailed deployment guide (Docker, Kamal) |
-| [doc/ibom/ibom.html](doc/ibom/ibom.html) | Interactive Bill of Materials |
-| [doc/datasheets/](doc/datasheets/) | Component datasheets |
-
-## Credits
-
-Built with:
-- [Sinatra](http://sinatrarb.com/) - Web framework
-- [Ferrum](https://github.com/rubycdp/ferrum) - Headless Chrome driver
-- [MiniMagick](https://github.com/minimagick/minimagick) - Image processing
-- [GitHub API](https://docs.github.com/en/rest) - User and repository data
-- [PlatformIO](https://platformio.org/) - Embedded development
-- [KiCAD](https://www.kicad.org/) - Electronic design
+![PaperFlux board driving a DP-EH400/2 thermal printer](doc/images/hero.jpg)
 
 ---
 
-## Commit Convention
+## How it works
 
-To maintain a clear and structured history, commit messages must follow this convention:
+```mermaid
+flowchart LR
+    GH[GitHub REST + GraphQL API] --> WEB
+    WEB["web/ — Sinatra service<br/>renders a 384 px, 1-bit PNG"] -- HTTPS --> FW
+    FW["fw/ — ESP32-C3 firmware<br/>on the PaperFlux board"] -- UART --> PR[58 mm thermal printer]
+    PD[USB-C PD charger] -- 9 V / 5 V --> FW
+```
+
+1. **Power.** The board plugs into a USB-C Power Delivery charger. An AP33772S
+   negotiates 9 V (5 V as a fallback) and powers both the logic and the printer.
+2. **Schedule.** The firmware joins WiFi, syncs its clock over NTP and checks once
+   a minute whether a ticket is due. By default, one is due every week.
+3. **Render.** When a ticket is due, the board requests
+   `https://paperflux.albanpetit.com/ticket/<username>`. The web service collects
+   the user's GitHub statistics, renders an HTML template in headless Chromium and
+   converts the screenshot into a black-and-white PNG exactly as wide as the print
+   head.
+4. **Print.** The firmware decodes the PNG and streams it to the printer line by
+   line.
+
+---
+
+## Repository layout
+
+| Folder | Contents | Tooling |
+|---|---|---|
+| [web/](web/) | Ticket rendering service, Docker image, Kamal deployment | Ruby 3.3, Sinatra, Ferrum, ImageMagick |
+| [fw/](fw/) | Firmware for the board: USB-C PD, WiFi, scheduling, HTTPS, PNG decoding, printing | PlatformIO, Arduino on ESP32-C3 |
+| [ecad/](ecad/) | Schematic, 4-layer PCB, Gerbers, interactive BOM | KiCad |
+| [mcad/](mcad/) | Enclosure model and the board's 3D export | FreeCAD |
+| [doc/](doc/) | Bill of materials, component datasheets, photos | — |
+| [.github/workflows/](.github/workflows/) | Server setup and continuous deployment of `web/` | GitHub Actions |
+
+Each folder has its own README with the details.
+
+---
+
+## Hardware at a glance
+
+| Block | Part |
+|---|---|
+| MCU | Espressif ESP32-C3-MINI-1 (WiFi 2.4 GHz, native USB) |
+| USB-C PD sink | Diodes AP33772S with two DMN3009SFG MOSFETs on the output |
+| 3.3 V rail | Diodes AP63203 buck converter |
+| I²C level shifting | TI PCA9306 (3.3 V MCU ↔ 5 V PD controller) |
+| USB ESD protection | TI TPD4E02B04 |
+| Printer | 58 mm TTL thermal printer (DP-EH400/2), UART at 9600 baud |
+| PCB | 33.55 × 50.05 mm, 4 layers, ENIG |
+
+---
+
+## Getting started
+
+**Web service**, locally with Docker:
+
+```bash
+cd web
+cp .env.example .env        # set GITHUB_TOKEN and SESSION_SECRET
+docker compose up -d
+curl http://localhost:4568/ticket/<username> > ticket.png
+```
+
+**Firmware**, with PlatformIO:
+
+```bash
+cd fw
+cp src/wifi-credentials-example.h src/wifi-credentials.h   # set SSID and password
+pio run --target upload
+pio device monitor
+```
+
+**Hardware**: open `ecad/ecad.kicad_pro` in KiCad, after fetching the Espressif
+library submodule:
+
+```bash
+git submodule update --init
+```
+
+---
+
+## Commit convention
+
+Commit messages follow:
 
 **type**(**scope**): **description**
 
-### 1. Type
+### Type
 
-The type describes the nature of the change:
+- **feat**: new feature
+- **fix**: bug fix
+- **docs**: documentation only
+- **style**: formatting, indentation, renaming, with no impact on logic
+- **refactor**: code or schematic refactoring without adding or fixing functionality
+- **perf**: performance improvements
+- **test**: adding or updating tests
+- **build**: build system or dependency changes
+- **ci**: continuous integration changes (workflows, actions)
+- **chore**: other changes that do not modify the product itself
 
-- **feat**: New feature
-- **fix**: Bug fix
-- **style**: Formatting, indentation, renaming, with no impact on logic
-- **refactor**: Code or schematic refactoring without adding or fixing functionality
-- **perf**: Performance improvements
-- **test**: Adding or updating tests
-- **build**: Build system or dependency changes
-- **ci**: Continuous integration changes (workflow, actions, etc.)
-- **chore**: Other changes that do not modify the product itself
+### Scope
 
-### 2. Scope
+- **ecad**: schematic, PCB, electronic components
+- **mcad**: 3D modelling, mechanics, enclosure
+- **fw**: embedded firmware
+- **web**: web service (server, API, deployment)
+- **doc**: user or developer documentation
+- **repo**: repository structure, scripts, configuration
 
-The scope specifies the area affected by the commit:
+### Description
 
-- **ecad**: Schematics, PCB, electronic components
-- **mcad**: 3D modeling, mechanics, enclosure
-- **fw**: Embedded firmware (low-level software)
-- **sw**: Software (applications, PC or web tools)
-- **web**: Web application (server, API, deployment)
-- **doc**: User or developer documentation
-- **repo**: Repository structure, scripts, configuration
-
-### 3. Description
-
-- Short and imperative (e.g., *"add status LED"* rather than *"added status LED"*).
-- Use either English or French, but stay consistent across the project.
+Short and imperative: *"add status LED"* rather than *"added status LED"*. Use
+English or French, but stay consistent.
 
 ### Examples
 
-```
+```text
 feat(ecad): add USB-C connector to the schematic
-fix(fw): fix key debounce issue
+fix(fw): stop the decoder at the end of its data
 feat(web): add health check endpoint
 docs(repo): add commit convention to the README
-refactor(sw): simplify macro management
 ```
 
 ---
