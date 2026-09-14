@@ -46,63 +46,41 @@
 #define HEAT_INTERVAL      40   // 400 µs cool-down (default)
 
 // Largest ticket we accept, and the starting size when the server does not
-// announce a Content-Length (chunked transfer). The body sits in one block
-// while the TLS session is still up, then IDAT is copied out of it, and the
-// on-board report puts the heap floor near 70KB with a real ticket (384x2014,
-// about 8KB) — the old 200KB could never have been allocated. 32KB is four
-// times the real size and fails as "too large" instead of as an OOM.
+// announce a Content-Length and the body runs until the connection closes.
+// The body sits in one block while the TLS session is still up, then IDAT is
+// copied out of it, and the on-board report puts the heap floor near 70KB
+// with a real ticket (384x2014, about 8KB) — the old 200KB could never have
+// been allocated. 32KB is four times the real size and fails as "too large"
+// instead of as an OOM.
 #define PNG_MAX_BYTES     32768
 #define PNG_INITIAL_CAP   16384
 
-// Longest the body may take to arrive once the headers are in. HTTPClient has
-// no overall deadline: when the peer stops sending but keeps the connection
-// open, readBytes() times out, hands 0 bytes to write(), and the read loop
-// goes round again for as long as connected() holds — forever, if the socket
-// never learns that the WiFi went away.
+// Longest the body may take to arrive once the headers are in, whatever the
+// peer does meanwhile — trickle, stall, or vanish without the socket noticing.
 #define PNG_DOWNLOAD_TIMEOUT_MS 60000
 
 // Redirects followed before giving up. Each hop is a fresh TLS connection
 // whose certificate is checked like the first one's.
 #define MAX_REDIRECTS 3
 
-// ── Buffer stream ─────────────────────────────────────────────────────────────
+// ── Body buffer ───────────────────────────────────────────────────────────────
 
 // Accumulates the HTTP body in RAM. With a known Content-Length the buffer is
-// sized once and never grows; without one it starts small and doubles, so a
-// chunked response is no longer a hard failure.
-class BodyBuffer : public Stream {
+// sized once and never grows; without one it starts small and doubles.
+class BodyBuffer {
 public:
   BodyBuffer(int initialCap, int maxCap)
     : _buf((uint8_t*)malloc(initialCap)),
-      _cap(_buf ? initialCap : 0), _capLimit(maxCap), _len(0), _failed(_buf == nullptr),
-      _startMs(millis()) {}
+      _cap(_buf ? initialCap : 0), _capLimit(maxCap), _len(0), _failed(_buf == nullptr) {}
   ~BodyBuffer() { free(_buf); }
 
-  size_t write(uint8_t b) override { return write(&b, 1); }
-  size_t write(const uint8_t* d, size_t n) override {
-    // HTTPClient still calls write() after a read timed out, with n == 0, so
-    // this is where a stalled transfer can be cut. Returning 0 alone would
-    // pass for "nothing read, nothing written"; the write error is what makes
-    // the read loop give up.
-    if (!_failed && millis() - _startMs > PNG_DOWNLOAD_TIMEOUT_MS) {
-      Log::error("PRINT", "Download stalled — %d bytes after %ds",
-                 _len, PNG_DOWNLOAD_TIMEOUT_MS / 1000);
-      _failed = true;
-    }
-    if (_failed) {
-      setWriteError();
-      return 0;
-    }
-    // Returning a short count makes HTTPClient abort the transfer.
-    if (!_reserve(_len + (int)n)) return 0;
+  // Logs and returns false when the body outgrows the limit or the heap.
+  bool append(const uint8_t* d, int n) {
+    if (!_reserve(_len + n)) return false;
     memcpy(_buf + _len, d, n);
-    _len += (int)n;
-    return n;
+    _len += n;
+    return true;
   }
-  int available() override { return 0; }
-  int read()      override { return -1; }
-  int peek()      override { return -1; }
-  void flush()    override {}
 
   bool     ok()     const { return !_failed; }
   int      length() const { return _len; }
@@ -137,7 +115,6 @@ private:
   int      _capLimit;
   int      _len;
   bool     _failed;
-  unsigned long _startMs;
 };
 
 // ── Certificate validity ──────────────────────────────────────────────────────
@@ -550,11 +527,13 @@ bool Printer::printUrl(const char* url) {
       Log::error("PRINT", "Malformed URL: %s", target.c_str());
       return false;
     }
-    // HTTPClient keeps the socket open for reuse by default, so end() below
-    // would leave the whole mbedTLS session — tens of KB, the parsed CA bundle
+    // HTTP/1.0 rules out chunked transfer, so the body is plain bytes up to
+    // Content-Length or the connection closing, which the loop below reads
+    // without an HTTP parser. It also turns reuse off: kept open, end() would
+    // leave the whole mbedTLS session — tens of KB, the parsed CA bundle
     // included — allocated for the minutes the print takes, on top of the
     // decoder buffers. We fetch one ticket a week: there is nothing to reuse.
-    http.setReuse(false);
+    http.useHTTP10(true);
     // Redirects are followed here rather than by HTTPClient, which switches
     // connections internally and leaves only the last one to inspect. Every
     // hop's certificate has to pass _leafCurrent(), or an expired certificate
@@ -602,7 +581,7 @@ bool Printer::printUrl(const char* url) {
       return false;
     }
 
-    // -1 when the response is chunked and no length is announced.
+    // -1 when no length is announced: the body then runs until the peer closes.
     int announced = http.getSize();
     Log::info("PRINT", "Content-Length: %d  Heap: %u", announced, ESP.getFreeHeap());
 
@@ -621,24 +600,42 @@ bool Printer::printUrl(const char* url) {
         return false;
       }
 
-      int written = http.writeToStream(&body);
+      // Read here rather than through writeToStream(). Without a length, that
+      // call polls available() and waits for as long as the socket looks
+      // open, never reaching the stream it writes to: a peer that stopped
+      // sending, or a WiFi drop the socket never noticed, held the job until
+      // the 30min timeout restarted the board. Every byte now arrives under
+      // the one deadline.
+      uint8_t  chunk[512];
+      uint32_t startMs = millis();
+      while (announced < 0 || body.length() < announced) {
+        if (millis() - startMs > PNG_DOWNLOAD_TIMEOUT_MS) {
+          Log::error("PRINT", "Download stalled — %d bytes after %ds",
+                     body.length(), PNG_DOWNLOAD_TIMEOUT_MS / 1000);
+          http.end();
+          return false;
+        }
+        int want = client.available();
+        if (want > 0) {
+          if (want > (int)sizeof(chunk)) want = sizeof(chunk);
+          if (announced > 0 && want > announced - body.length())
+            want = announced - body.length();
+          int n = client.read(chunk, want);
+          if (n > 0 && !body.append(chunk, n)) {
+            http.end();
+            return false;
+          }
+        } else if (!client.connected()) {
+          break;  // closed — the checks below tell an end from a cut
+        } else {
+          delay(10);
+        }
+      }
       http.end();
 
       int received = body.length();
       Log::info("PRINT", "Downloaded %d bytes  Heap: %u", received, ESP.getFreeHeap());
 
-      if (!body.ok()) {
-        Log::error("PRINT", "Download aborted (stalled, buffer limit or OOM)");
-        return false;
-      }
-      // Negative return = HTTPC_ERROR_*: the transfer was cut short. A chunked
-      // response announces no length, so this is the only signal that the body is
-      // partial — without it a truncated ticket went to the decoder and came out
-      // half printed.
-      if (written < 0) {
-        Log::error("PRINT", "Transfer failed (%d) after %d bytes", written, received);
-        return false;
-      }
       if (announced > 0 && received < announced) {
         Log::error("PRINT", "Incomplete download (%d / %d bytes)", received, announced);
         return false;

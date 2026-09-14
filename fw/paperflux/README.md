@@ -423,10 +423,10 @@ pio run --target upload
 | `[PRINT ] EE  Too many redirects` | The endpoint redirected more than three times — a redirect loop on the server |
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
-| `[PRINT ] EE  Transfer failed` | The connection dropped mid-body; the partial ticket is discarded rather than printed |
-| `[PRINT ] EE  Download stalled` | The body stopped arriving for 60 s with the connection still open — a stalled server or a WiFi drop the socket never noticed. The attempt is abandoned and retried |
+| `[PRINT ] EE  Download stalled` | The body did not arrive in full within 60 s of the headers — a stalled server, or a WiFi drop the socket never noticed. The attempt is abandoned and retried |
 | `[PRINT ] EE  No result after 30min` | The print job hung where no timeout reaches; the board restarts, the ticket stays due, the boot report says `TIMED OUT`, and the next attempt waits out the backoff |
 | `[PRINT ] WW  Last attempt, …: INTERRUPTED` | The board reset during the job — the reset reason on the line above says why, `brownout` being the usual one. The ticket is held for the backoff interval rather than reprinted at once |
+| `[PRINT ] EE  Incomplete download` | The connection closed before the announced Content-Length arrived; the partial ticket is discarded rather than printed |
 | `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |
 | `[PRINT ] EE  Checksum mismatch` | The ticket data was corrupted in transit; the adler32 trailer did not match |
 | `[USB-PD] EE  PD controller unreachable` | Three failed VOUT reads in a row — the I²C link to the AP33772S is down, not just the supply |
