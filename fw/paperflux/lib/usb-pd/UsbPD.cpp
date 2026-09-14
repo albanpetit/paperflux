@@ -1,7 +1,10 @@
 #include "UsbPD.h"
 #include <Log.h>
 
-// VBUS is accepted as "on target" within this margin of the negotiated voltage.
+// VOUT is accepted as "on target" within this margin of the negotiated voltage.
+// The controller's VOLTAGE register measures VOUT, downstream of its MOS
+// switches — not VBUS — so a protection trip that opens them reads as lost
+// power too, which is exactly what the printer experiences.
 #define VOLTAGE_TOLERANCE_MV 500
 
 // readVoltage() returns -1 on a NACK or a short read, which says nothing about
@@ -55,7 +58,7 @@ bool UsbPD::begin() {
     int ireq  = _controller.readIREQ();
     int vmeas = _controller.readVoltage();
 
-    Log::info("USB-PD", "VREQ=%dmV  IREQ=%dmA  VBUS=%dmV", vreq, ireq, vmeas);
+    Log::info("USB-PD", "VREQ=%dmV  IREQ=%dmA  VOUT=%dmV", vreq, ireq, vmeas);
 
     if (vmeas >= 0 && abs(vmeas - _targetVoltage) <= VOLTAGE_TOLERANCE_MV) {
       Log::ok("USB-PD", "Voltage OK (%dV)", _targetVoltage / 1000);
@@ -63,7 +66,7 @@ bool UsbPD::begin() {
       return true;
     }
 
-    Log::warn("USB-PD", "VBUS=%dmV differs from target=%dmV, trying next", vmeas, _targetVoltage);
+    Log::warn("USB-PD", "VOUT=%dmV differs from target=%dmV, trying next", vmeas, _targetVoltage);
     // Drop the output before renegotiating so the next PDO starts from a known state.
     _controller.setOutput(0);
     delay(100);
@@ -83,7 +86,7 @@ bool UsbPD::isPowered() {
     if (vmeas >= 0) break;
     // A failed read is a bus problem, not a power problem: retry rather than
     // tear down a working negotiation over one NACK.
-    Log::warn("USB-PD", "VBUS read failed (attempt %d)", attempt + 1);
+    Log::warn("USB-PD", "VOUT read failed (attempt %d)", attempt + 1);
     delay(10);
   }
 
@@ -100,7 +103,7 @@ bool UsbPD::isPowered() {
 
   // Drop the flag so the next begin() renegotiates from scratch instead of
   // trusting a negotiation whose output is no longer there.
-  Log::warn("USB-PD", "VBUS=%dmV left the %dmV target — power lost", vmeas, _targetVoltage);
+  Log::warn("USB-PD", "VOUT=%dmV left the %dmV target — power lost", vmeas, _targetVoltage);
   _ready = false;
   return false;
 }

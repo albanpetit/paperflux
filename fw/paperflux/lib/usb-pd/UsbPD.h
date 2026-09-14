@@ -20,7 +20,7 @@ public:
   // Returns true on success.
   bool begin();
 
-  // Re-reads VBUS and confirms it is still within tolerance of the negotiated
+  // Re-reads VOUT and confirms it is still within tolerance of the negotiated
   // target. Call this before relying on the output: a negotiation that
   // succeeded at boot says nothing about the supply still being plugged in.
   // Clears the internal ready flag when the voltage is gone, so the next

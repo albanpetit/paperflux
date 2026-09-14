@@ -142,7 +142,7 @@ bool AP33772S::setFixPDO(int pdoIndex, int max_current)
 }
 
 /**
- * @brief Read VBUS voltage
+ * @brief Read VOUT, downstream of the MOS switches — not VBUS
  * @return voltage in mV
  */
 int AP33772S::readVoltage()

@@ -26,7 +26,7 @@ ESP32-C3.
 - Reconnect WiFi if the link dropped
 - Retry the NTP sync if it has never succeeded (nothing prints until the clock is
   trustworthy)
-- If the interval has elapsed, re-read VBUS to confirm the PD output is still
+- If the interval has elapsed, re-read VOUT to confirm the PD output is still
   up — renegotiating and re-pushing the printer settings if it is not — then
   fetch the ticket and print it
 
@@ -393,8 +393,8 @@ pio run --target upload
 | `[PRINT ] EE  No result after 30min` | The print job hung where no timeout reaches; the board restarts, the ticket stays due, and the boot report says `TIMED OUT` |
 | `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |
 | `[PRINT ] EE  Checksum mismatch` | The ticket data was corrupted in transit; the adler32 trailer did not match |
-| `[USB-PD] EE  PD controller unreachable` | Three failed VBUS reads in a row — the I²C link to the AP33772S is down, not just the supply |
-| `[USB-PD] WW  VBUS left the … target` | The supply went away after a successful negotiation; the loop renegotiates before printing |
+| `[USB-PD] EE  PD controller unreachable` | Three failed VOUT reads in a row — the I²C link to the AP33772S is down, not just the supply |
+| `[USB-PD] WW  VOUT left the … target` | The output went away after a successful negotiation — the supply was unplugged, or a protection opened the switch; the loop renegotiates before printing |
 | `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
 | `[MAIN  ] EE  No USB-PD power` | Renegotiation failed, so the printer has no VOUT; the ticket is held, not marked as printed |
 | `[SCHED ] EE  NVS write failed` | Flash wear or a full NVS partition — the schedule is held in RAM and a reboot will reprint |
