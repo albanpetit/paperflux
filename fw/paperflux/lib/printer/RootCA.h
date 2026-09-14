@@ -6,7 +6,7 @@
 // are issued either by Google Trust Services or by Let's Encrypt. Each of them
 // signs from two roots depending on the algorithm — Cloudflare picks the
 // intermediate, not us — so all four are pinned, plus the GlobalSign root that
-// cross-signs GTS Root R1. Pinning only the root of the certificate in use
+// cross-signs GTS Root R1 and R4. Pinning only the root of the certificate in use
 // would brick fetching on the next rotation, and this device has no OTA path.
 //
 // Generated from the macOS system trust store. If TLS starts failing with
@@ -122,7 +122,8 @@ static const char TICKET_ROOT_CA[] PROGMEM =
   "/q4AaOeMSQ+2b1tbFfLn\n"
   "-----END CERTIFICATE-----\n"
 
-// GlobalSign Root CA — cross-signs GTS Root R1 for older clients
+// GlobalSign Root CA — cross-signs GTS Root R1 and R4 for older clients; the
+//   R4 cross-certificate is what Cloudflare sends in its chain
 //   subject=C=BE, O=GlobalSign nv-sa, OU=Root CA, CN=GlobalSign Root CA
 //   notAfter=Jan 28 12:00:00 2028 GMT
   "-----BEGIN CERTIFICATE-----\n"

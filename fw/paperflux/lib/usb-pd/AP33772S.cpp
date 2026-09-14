@@ -233,12 +233,6 @@ int AP33772S::currentMap(int current)
 }
 
 /**
- * @brief Search for a fixed PDO matching a target voltage with at least a minimum current
- * @param targetVoltageMV target voltage in mV (e.g. 9000 for 9V, 5000 for 5V)
- * @param minCurrentMA minimum acceptable current in mA (e.g. 2000 for 2A)
- * @return 1-based PDO index if found, -1 otherwise
- */
-/**
  * @brief Smallest CURRENT_MAX code whose current covers a requirement
  * @param current minimum current in mA
  * @return value from 0 to 15, -1 above 5A or for a negative input
@@ -255,6 +249,12 @@ int AP33772S::minCurrentCode(int current)
   return code > 14 ? 15 : code;             // nothing between 4.50A and 5A
 }
 
+/**
+ * @brief Search for a fixed PDO matching a target voltage with at least a minimum current
+ * @param targetVoltageMV target voltage in mV (e.g. 9000 for 9V, 5000 for 5V)
+ * @param minCurrentMA minimum acceptable current in mA (e.g. 2000 for 2A)
+ * @return 1-based PDO index if found, -1 otherwise
+ */
 int AP33772S::findFixedPDO(int targetVoltageMV, int minCurrentMA)
 {
   int minCode = minCurrentCode(minCurrentMA);

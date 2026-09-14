@@ -166,7 +166,7 @@ Redirects are followed by the firmware, up to three hops, HTTPS only.
 Cloudflare Universal SSL issues from Google Trust Services or Let's Encrypt, and
 each signs from a different root depending on the algorithm — Cloudflare picks the
 intermediate, so all four are pinned (GTS Root R4 and R1, ISRG Root X1 and X2),
-plus the GlobalSign root that cross-signs GTS Root R1.
+plus the GlobalSign root that cross-signs GTS Root R1 and R4.
 
 If the log shows `Connection failed (-1)` and the network is otherwise fine, the
 issuing CA has probably rotated. Inspect the chain and regenerate the bundle:
