@@ -4,6 +4,7 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <time.h>
+#include <esp_heap_caps.h>
 
 // uzlib (ArduinoUZlib): software-only DEFLATE/zlib decompressor — no ROM dependency
 #include <uzlib.h>
@@ -45,8 +46,12 @@
 #define HEAT_INTERVAL      40   // 400 µs cool-down (default)
 
 // Largest ticket we accept, and the starting size when the server does not
-// announce a Content-Length (chunked transfer).
-#define PNG_MAX_BYTES     200000
+// announce a Content-Length (chunked transfer). The body sits in one block
+// while the TLS session is still up, then IDAT is copied out of it, and the
+// on-board report puts the heap floor near 70KB with a real ticket (384x2014,
+// about 8KB) — the old 200KB could never have been allocated. 32KB is four
+// times the real size and fails as "too large" instead of as an OOM.
+#define PNG_MAX_BYTES     32768
 #define PNG_INITIAL_CAP   16384
 
 // Longest the body may take to arrive once the headers are in. HTTPClient has
@@ -113,7 +118,8 @@ private:
     while (cap < need) cap = (cap > _capLimit / 2) ? _capLimit : cap * 2;
     uint8_t* grown = (uint8_t*)realloc(_buf, cap);
     if (!grown) {
-      Log::error("PRINT", "OOM growing body to %d  Heap: %u", cap, ESP.getFreeHeap());
+      Log::error("PRINT", "OOM growing body to %d  Heap: %u  largest block: %u", cap,
+                 ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
       _failed = true;
       return false;
     }
@@ -318,7 +324,8 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   }
   uint8_t* idatBuf = (uint8_t*)malloc(totalIdatLen);
   if (!idatBuf) {
-    Log::error("PRINT", "OOM (idat %d bytes)  Heap: %u", totalIdatLen, ESP.getFreeHeap());
+    Log::error("PRINT", "OOM (idat %d bytes)  Heap: %u  largest block: %u", totalIdatLen,
+               ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     free(pngBuf);
     return false;
   }
@@ -531,7 +538,8 @@ bool Printer::printUrl(const char* url) {
   {
     BodyBuffer body(announced > 0 ? announced : PNG_INITIAL_CAP, PNG_MAX_BYTES);
     if (!body.ok()) {
-      Log::error("PRINT", "Out of memory for PNG buffer  Heap: %u", ESP.getFreeHeap());
+      Log::error("PRINT", "Out of memory for PNG buffer  Heap: %u  largest block: %u",
+                 ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
       http.end();
       return false;
     }

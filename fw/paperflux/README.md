@@ -118,7 +118,7 @@ Set in [src/main.cpp](src/main.cpp#L33):
 ```
 
 The endpoint must return a **1-bit PNG**, grayscale (color type 0) or paletted
-(color type 3), non-interlaced, at most 200 KB. Anything wider than 384 px is
+(color type 3), non-interlaced, at most 32 KB — the real ticket is about 8 KB. Anything wider than 384 px is
 cropped to the printable width. This is exactly what the [web](../../web/) service
 emits.
 
