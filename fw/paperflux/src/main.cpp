@@ -290,12 +290,13 @@ bool printJob() {
   if (arg.stackFree < 8192)
     Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
 
+  bool ok = arg.ok;
+
   // printUrl() cannot see the printer lose power — the UART takes the bytes
   // either way — so whatever it reported, a job during which VOUT went away
   // did not put a whole ticket on paper. Hold the ticket rather than mark it
   // done.
-  bool ok = arg.ok;
-
+  //
   // A protection trip opens VOUT mid-ticket — UVP, when the print head drags
   // the supply down, is the likely one. UVP, OCP and OTP latch the output off,
   // which the isPowered() check below would catch on its own. OVP does not:
