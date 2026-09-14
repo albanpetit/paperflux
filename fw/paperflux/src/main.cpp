@@ -212,9 +212,16 @@ static int _retryInterval = 0;  // ticks to wait after the next failure
 // Returns true when the printer actually has power. A renegotiation restores
 // VOUT, but the printer then cold-starts with its factory heat settings, so
 // its configuration has to be pushed again before anything is printed.
+// How long the printer needs after its supply comes up before it listens.
+// Adafruit_Thermal::begin() means to wait half a second for this, but the
+// wake() it calls right after resets that timeout to zero, so the reset and
+// heat commands go out at once and a printer still booting drops them.
+#define PRINTER_COLD_BOOT_MS 2000
+
 static bool _ensurePower() {
   if (pd.isPowered()) return true;
   if (!pd.begin())    return false;
+  delay(PRINTER_COLD_BOOT_MS);
   printer.configure();
   return true;
 }
