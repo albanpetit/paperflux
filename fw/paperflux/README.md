@@ -16,7 +16,8 @@ ESP32-C3.
 1. Report the reason for the last reset — `brownout` after a supply sag,
    `panic` or `task watchdog` after a crash, `power-on` after a clean plug-in
 2. Negotiate USB-C PD power — 9 V @ 2 A preferred, 5 V @ 2 A fallback
-3. Connect to WiFi, retrying every 60 s until it succeeds
+3. Connect to WiFi, retrying after 5, 10, 20 and 40 s, then every 60 s, until
+   it succeeds
 4. Initialise the thermal printer (UART1 @ 9600 baud)
 5. Sync the clock over NTP — required before any HTTPS fetch, since the TLS
    handshake validates the certificate against the system time
@@ -392,7 +393,7 @@ pio run --target upload
 | `fatal error: wifi-credentials.h` | The credentials header was never created — see [Configuration](#1-wifi-credentials-required) |
 | `Failed to connect to ESP32-C3` | Charge-only cable, wrong port, or auto-reset failed — use manual bootloader mode |
 | `[WIFI  ] EE  Connection timeout` | Wrong credentials, or a 5 GHz-only network |
-| `E wifi:Association refused too many times` | The access point rejected the association — often because it still holds the session of a board that was power-cycled mid-connection. The next attempt, 60 s later, starts from a clean disconnect |
+| `E wifi:Association refused too many times` | The access point refused the association. The `[WIFI  ] WW  Disconnected — reason …` line that follows names the reason the driver received. At boot it appears twice, because the core retries once on its own; the attempt is then abandoned within seconds and retried with a growing backoff |
 | `[NTP   ] EE  Sync timeout` | No outbound UDP/123 — the firmware retries every tick and holds the print until the clock is valid |
 | `[PRINT ] EE  Clock not set` | NTP has not synced yet; the certificate cannot be validated without a valid clock |
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |

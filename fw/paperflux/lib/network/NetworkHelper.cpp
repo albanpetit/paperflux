@@ -3,11 +3,45 @@
 #include <WiFi.h>
 #include <Log.h>
 
+// First wait after a failed attempt. It doubles on each further failure, up to
+// the interval given to ensureConnected().
+#define RETRY_FIRST_MS  5000
+
+// How long the link must stay quiet after a failure before the attempt is
+// declared lost. The core may still be retrying on its own (see begin()), and
+// that retry reports back within about half a second.
+#define FAIL_SETTLE_MS  3000
+
+// Written from the network event task, read from the loop task; 32-bit reads
+// are atomic on this core.
+static volatile uint32_t _failures      = 0;
+static volatile uint32_t _lastFailureMs = 0;
+
+// The driver only prints "E wifi:..." and the core logs the disconnect reason
+// at warning level, which this build compiles out, so a refused association
+// left no clue as to why. Log it ourselves.
+static void _onDisconnected(arduino_event_t* ev) {
+  const wifi_event_sta_disconnected_t& info = ev->event_info.wifi_sta_disconnected;
+  // What our own disconnect() produces; not a failure.
+  if (info.reason == WIFI_REASON_ASSOC_LEAVE) return;
+
+  _lastFailureMs = millis();
+  _failures = _failures + 1;  // ++ on a volatile is deprecated in C++20
+  Log::warn("WIFI", "Disconnected — reason %u %s  RSSI=%ddBm", info.reason,
+            WiFi.disconnectReasonName((wifi_err_reason_t)info.reason), info.rssi);
+}
+
 NetworkHelper::NetworkHelper(const char* ssid, const char* password, unsigned long timeoutMS)
   : _ssid(ssid), _password(password), _timeoutMS(timeoutMS)
 {}
 
 bool NetworkHelper::begin() {
+  static bool eventRegistered = false;
+  if (!eventRegistered) {
+    WiFi.onEvent(_onDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    eventRegistered = true;
+  }
+
   Log::info("WIFI", "Connecting to %s", _ssid);
 
   // The credentials are compiled in, so letting the core write them to NVS on
@@ -16,27 +50,36 @@ bool NetworkHelper::begin() {
   WiFi.mode(WIFI_STA);
 
   // This class owns reconnection: loop() checks the link every tick and calls
-  // ensureConnected(). The core's auto-reconnect is on by default and, on a
-  // failed association, immediately fires its own disconnect() + connect() —
-  // so each of our retries raced one of its own, and the access point answered
-  // the collision with "Association refused too many times".
+  // ensureConnected(). Left on, the core's auto-reconnect fires its own
+  // disconnect() + connect() from the event handler on every failure, racing
+  // these retries. It cannot be silenced completely: after the first failure
+  // following boot the core retries once whatever this flag says, which is why
+  // a refusal at boot shows up twice, about half a second apart.
   WiFi.setAutoReconnect(false);
 
-  // Drop whatever half-open association a previous attempt or a power cycle
-  // left behind, so this attempt starts clean instead of stacking on top of it.
+  // Drop whatever half-open association a previous attempt left behind, so
+  // this attempt starts clean instead of stacking on top of it.
   WiFi.disconnect();
   delay(100);
 
+  uint32_t failuresBefore = _failures;
   WiFi.begin(_ssid, _password);
 
-  // No early exit on WL_CONNECT_FAILED: the core only updates the status from
-  // WiFi events, and neither connect() nor disconnect() resets it, so right
-  // after begin() it can still hold the previous attempt's failure. Bailing
-  // out on it would fail every retry forever. Waiting for the timeout is slow
-  // but cannot be fooled by a stale value.
-
+  // Failure is read from the disconnect events, not from WiFi.status(): the
+  // core updates the status only from events and neither connect() nor
+  // disconnect() resets it, so right after begin() it can still hold the
+  // previous attempt's failure. Waiting for the link to go quiet instead of
+  // for the full timeout means a refusal no longer costs 15 s on top of the
+  // retry delay.
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED) {
+    if (_failures != failuresBefore) {
+      uint32_t last = _lastFailureMs;
+      if (millis() - last > FAIL_SETTLE_MS) {
+        Log::error("WIFI", "Connection failed");
+        return false;
+      }
+    }
     if (millis() - start > _timeoutMS) {
       Log::error("WIFI", "Connection timeout");
       return false;
@@ -48,10 +91,16 @@ bool NetworkHelper::begin() {
   return true;
 }
 
-void NetworkHelper::ensureConnected(unsigned long retryIntervalMS) {
+void NetworkHelper::ensureConnected(unsigned long maxRetryIntervalMS) {
+  // A refusal can be transient on the access point's side, so the first
+  // retries come quickly; the backoff keeps a network that is really down
+  // from being hammered.
+  unsigned long wait = RETRY_FIRST_MS;
   while (!begin()) {
-    Log::info("WIFI", "Retry in %lus...", retryIntervalMS / 1000);
-    delay(retryIntervalMS);
+    if (wait > maxRetryIntervalMS) wait = maxRetryIntervalMS;
+    Log::info("WIFI", "Retry in %lus...", wait / 1000);
+    delay(wait);
+    wait *= 2;
   }
 }
 

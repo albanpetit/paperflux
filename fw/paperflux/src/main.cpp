@@ -303,7 +303,7 @@ void setup() {
   if (!pd.begin())
     Log::error("MAIN", "USB-PD negotiation failed — printer is likely unpowered");
 
-  network.ensureConnected(); // blocks until WiFi, retrying every 60 s on failure
+  network.ensureConnected(); // blocks until WiFi, backing off up to 60 s between attempts
   printer.begin();
 
   // NTP must be synced before the first HTTPS fetch: the TLS handshake checks
