@@ -199,11 +199,17 @@ static bool _ensurePower() {
 #define LOOP_TICK_MS    60000
 
 // Safety net for a job that never returns. Nothing in the fetch or the decode
-// is expected to hang — the download carries its own deadline — but the loop
-// would otherwise wait on the task forever, and no watchdog would notice. The
-// tallest ticket the decoder accepts, 20000 rows at the ~77ms per row the
-// printer is paced at, takes about 26 minutes; the bound sits above that.
-#define PRINT_TIMEOUT_MS  (30UL * 60 * 1000)
+// is expected to hang — the handshake, the headers and the body each carry a
+// deadline — but the loop would otherwise wait on the task forever, and no
+// watchdog would notice. The bound has to clear the slowest legitimate job:
+//   print   20000 rows, the tallest the decoder accepts, at the ~77ms per row
+//           the printer is paced at                              25.6 min
+//   fetch   4 connections (3 redirects), each 5s connect + 30s handshake
+//           + 5s of silence on the headers                        2.7 min
+//   body    PNG_DOWNLOAD_TIMEOUT_MS                                 1 min
+// That is 29.3 minutes, which the former 30 min bound would have cut into
+// with a single slow hop. 40 leaves a real margin.
+#define PRINT_TIMEOUT_MS  (40UL * 60 * 1000)
 
 struct PrintArg {
   const char*       url;

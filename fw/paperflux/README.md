@@ -44,8 +44,9 @@ The print job runs in a dedicated FreeRTOS task with a 16 KB stack. That is
 sized from measurement: a complete print, TLS handshake included, uses about
 5 KB — ESP-IDF's mbedTLS keeps its buffers on the heap. The stack is a static
 buffer, so it cannot fail to allocate after a long uptime, and each run reports
-how much of it was actually used. A job still running after 30 minutes — a
-hang, since the tallest accepted ticket takes about 26 — restarts the board; the
+how much of it was actually used. A job still running after 40 minutes — a
+hang, since the slowest legitimate one, the tallest accepted ticket behind
+three slow redirects, takes about 29 — restarts the board; the
 ticket stays due and the boot report records the timeout.
 
 The date of the last successful print is stored in NVS flash, so a reset or a power
@@ -427,7 +428,7 @@ pio run --target upload
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
 | `[PRINT ] EE  Download stalled` | The body did not arrive in full within 60 s of the headers — a stalled server, or a WiFi drop the socket never noticed. The attempt is abandoned and retried |
-| `[PRINT ] EE  No result after 30min` | The print job hung where no timeout reaches; the board restarts, the ticket stays due, the boot report says `TIMED OUT`, and the next attempt waits out the backoff |
+| `[PRINT ] EE  No result after 40min` | The print job hung where no timeout reaches; the board restarts, the ticket stays due, the boot report says `TIMED OUT`, and the next attempt waits out the backoff |
 | `[PRINT ] WW  Last attempt, …: INTERRUPTED` | The board reset during the job — the reset reason on the line above says why, `brownout` being the usual one. The ticket is held for the backoff interval rather than reprinted at once |
 | `[PRINT ] EE  Incomplete download` | The connection closed before the announced Content-Length arrived; the partial ticket is discarded rather than printed |
 | `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |

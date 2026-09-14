@@ -63,6 +63,9 @@
 // whose certificate is checked like the first one's.
 #define MAX_REDIRECTS 3
 
+// Longest a TLS handshake may take, in seconds.
+#define TLS_HANDSHAKE_TIMEOUT_S 30
+
 // ── Body buffer ───────────────────────────────────────────────────────────────
 
 // Accumulates the HTTP body in RAM. With a known Content-Length the buffer is
@@ -521,6 +524,9 @@ bool Printer::printUrl(const char* url) {
   for (int hop = 0; ; hop++) {
     WiFiClientSecure client;
     client.setCACert(TICKET_ROOT_CA);
+    // The default is 120s, per hop — enough on its own to push a tall ticket
+    // past the job timeout in main.cpp. A handshake takes about a second.
+    client.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
 
     HTTPClient http;
     if (!http.begin(client, target)) {
@@ -604,7 +610,7 @@ bool Printer::printUrl(const char* url) {
       // call polls available() and waits for as long as the socket looks
       // open, never reaching the stream it writes to: a peer that stopped
       // sending, or a WiFi drop the socket never noticed, held the job until
-      // the 30min timeout restarted the board. Every byte now arrives under
+      // the job timeout restarted the board. Every byte now arrives under
       // the one deadline.
       uint8_t  chunk[512];
       uint32_t startMs = millis();
