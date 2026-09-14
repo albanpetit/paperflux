@@ -69,22 +69,36 @@ void Scheduler::markDone() {
   time_t now;
   time(&now);
 
+  // Record the slot the ticket was due in, not the moment it finished. Using
+  // `now` pushed every print later by the job itself — about three minutes —
+  // plus up to a loop tick, week after week, and a retry that ran for hours
+  // moved the day for good. A ticket more than a whole interval late starts a
+  // new cadence from now rather than owing a catch-up print.
+  int64_t slot = (int64_t)now;
+  int64_t last = _loadLastPrint();
+  if (last > 0) {
+    int64_t due = last + (int64_t)_intervalSeconds;
+    if ((int64_t)now >= due && (int64_t)now - due < (int64_t)_intervalSeconds)
+      slot = due;
+  }
+
   // Recorded before the NVS write and kept whatever it does. isDue() reads the
   // stored date back, so leaving it stale on a failed write made the ticket due
   // again on the very next tick and reprinted it every minute.
-  _lastPrintRAM = (int64_t)now;
+  _lastPrintRAM = slot;
 
   if (!_prefs.begin("scheduler", false)) {
     Log::error("SCHED", "Cannot open NVS — schedule kept in RAM, a reboot will reprint");
   } else {
-    size_t written = _prefs.putLong64("lastPrint", (int64_t)now);
+    size_t written = _prefs.putLong64("lastPrint", slot);
     _prefs.end();
     if (written == 0)
       Log::error("SCHED", "NVS write failed — schedule kept in RAM, a reboot will reprint");
   }
 
   char tbuf[32];
-  _formatRemaining(_intervalSeconds, tbuf, sizeof(tbuf));
+  _formatRemaining((unsigned long)(slot + (int64_t)_intervalSeconds - (int64_t)now),
+                   tbuf, sizeof(tbuf));
   Log::ok("SCHED", "Print done — next in %s", tbuf);
 }
 

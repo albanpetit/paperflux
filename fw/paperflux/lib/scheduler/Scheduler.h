@@ -29,7 +29,8 @@ public:
   // Always returns true on first run (never printed before).
   bool isDue();
 
-  // Save current time as the last completed print.
+  // Record the ticket as printed, against the slot it was due in rather than
+  // the current time, so late prints do not shift the ones that follow.
   void markDone();
 
 private:

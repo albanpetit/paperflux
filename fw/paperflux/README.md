@@ -129,6 +129,11 @@ Scheduler scheduler(SCHED_WEEKS(1));
 // also: SCHED_DAYS(n), SCHED_HOURS(n), SCHED_MINUTES(n), SCHED_SECONDS(n)
 ```
 
+Prints keep their cadence: each one is recorded against the slot it was due in,
+not the moment it finished, so a ticket that goes out late — a retry, a WiFi
+outage — does not push the following ones back. A ticket more than a whole
+interval late starts a new cadence from the moment it prints.
+
 On a board that has never printed, the first tick fires immediately. To force a
 reprint on a board that already has, erase the flash (see
 [Resetting the schedule](#resetting-the-schedule)).
