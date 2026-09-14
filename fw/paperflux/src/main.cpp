@@ -84,18 +84,18 @@ static void _logLastReport() {
 }
 
 // ── Print job ────────────────────────────────────────────────────────────────
-// mbedTLS (HTTPS) needs tens of KB of stack during the TLS handshake, far
-// beyond the loopTask default of 8KB. printUrl() runs in a dedicated FreeRTOS
-// task. A semaphore blocks the loop until the task is done.
+// printUrl() runs in a dedicated FreeRTOS task, and a semaphore blocks the loop
+// until it is done.
 //
-// A core dump read back from the board showed this task crashing with 46224 of
-// its then 48KB in use — 94%, under 3KB of margin — deep in the call chain,
-// which is where the handshake sits. The size below is that measurement plus
-// room to breathe, and every run now reports what it actually used so the
-// margin stops being a guess.
+// Stack size is measured, not folklore. The on-board report of a complete
+// print — TLS handshake, download, decode, 2014 rows — showed 5136 bytes used:
+// ESP-IDF's mbedTLS keeps its record buffers on the heap, so the handshake
+// needs nowhere near the tens of KB often quoted. 16KB is three times that
+// peak, and a run that eats into the margin says so (see printJob()). The
+// earlier 64KB came from misreading a core dump and reserved 60KB for nothing.
 
 #define TICKET_URL      "https://paperflux.albanpetit.com/ticket/albanpetit"
-#define PRINT_STACK_KB  64
+#define PRINT_STACK_KB  16
 #define LOOP_TICK_MS    60000
 
 struct PrintArg {
