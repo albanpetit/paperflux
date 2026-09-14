@@ -49,6 +49,13 @@
 #define PNG_MAX_BYTES     200000
 #define PNG_INITIAL_CAP   16384
 
+// Longest the body may take to arrive once the headers are in. HTTPClient has
+// no overall deadline: when the peer stops sending but keeps the connection
+// open, readBytes() times out, hands 0 bytes to write(), and the read loop
+// goes round again for as long as connected() holds — forever, if the socket
+// never learns that the WiFi went away.
+#define PNG_DOWNLOAD_TIMEOUT_MS 60000
+
 // ── Buffer stream ─────────────────────────────────────────────────────────────
 
 // Accumulates the HTTP body in RAM. With a known Content-Length the buffer is
@@ -58,11 +65,25 @@ class BodyBuffer : public Stream {
 public:
   BodyBuffer(int initialCap, int maxCap)
     : _buf((uint8_t*)malloc(initialCap)),
-      _cap(_buf ? initialCap : 0), _capLimit(maxCap), _len(0), _failed(_buf == nullptr) {}
+      _cap(_buf ? initialCap : 0), _capLimit(maxCap), _len(0), _failed(_buf == nullptr),
+      _startMs(millis()) {}
   ~BodyBuffer() { free(_buf); }
 
   size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* d, size_t n) override {
+    // HTTPClient still calls write() after a read timed out, with n == 0, so
+    // this is where a stalled transfer can be cut. Returning 0 alone would
+    // pass for "nothing read, nothing written"; the write error is what makes
+    // the read loop give up.
+    if (!_failed && millis() - _startMs > PNG_DOWNLOAD_TIMEOUT_MS) {
+      Log::error("PRINT", "Download stalled — %d bytes after %ds",
+                 _len, PNG_DOWNLOAD_TIMEOUT_MS / 1000);
+      _failed = true;
+    }
+    if (_failed) {
+      setWriteError();
+      return 0;
+    }
     // Returning a short count makes HTTPClient abort the transfer.
     if (!_reserve(_len + (int)n)) return 0;
     memcpy(_buf + _len, d, n);
@@ -106,6 +127,7 @@ private:
   int      _capLimit;
   int      _len;
   bool     _failed;
+  unsigned long _startMs;
 };
 
 // ── Minimal PNG decoder ───────────────────────────────────────────────────────
@@ -508,7 +530,7 @@ bool Printer::printUrl(const char* url) {
     Log::info("PRINT", "Downloaded %d bytes  Heap: %u", received, ESP.getFreeHeap());
 
     if (!body.ok()) {
-      Log::error("PRINT", "Download aborted (buffer limit or OOM)");
+      Log::error("PRINT", "Download aborted (stalled, buffer limit or OOM)");
       return false;
     }
     // Negative return = HTTPC_ERROR_*: the transfer was cut short. A chunked

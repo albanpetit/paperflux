@@ -38,17 +38,33 @@ Scheduler scheduler(SCHED_WEEKS(1));
 
 #define REPORT_VERSION 1
 
+// Stored in PrintReport::result. 0 and 1 are what the field held when it was a
+// plain `ok` flag, so reports already in NVS still read correctly.
+enum : uint8_t {
+  RESULT_FAILED    = 0,
+  RESULT_PRINTED   = 1,
+  RESULT_TIMED_OUT = 2,  // the job hung and the board restarted
+};
+
 struct PrintReport {
   uint8_t  version;
-  uint8_t  ok;
+  uint8_t  result;
   uint32_t durationMs;
-  uint32_t stackUsed;
+  uint32_t stackUsed;    // 0 when the job timed out — the task never measured
   uint32_t stackFree;
   uint32_t heapMinEver;  // lowest free heap seen during that whole boot
   int64_t  when;         // unix time of the attempt, 0 if the clock was unset
 };
 
-static void _saveReport(const PrintReport& r) {
+static void _saveReport(uint8_t result, uint32_t durationMs,
+                        uint32_t stackUsed, uint32_t stackFree) {
+  time_t now = 0;
+  time(&now);
+  const PrintReport r = {
+    REPORT_VERSION, result, durationMs, stackUsed, stackFree,
+    ESP.getMinFreeHeap(), (int64_t)now
+  };
+
   Preferences prefs;
   if (!prefs.begin("print", false)) {
     Log::warn("PRINT", "Cannot open NVS — this attempt will not be reported at boot");
@@ -76,10 +92,14 @@ static void _logLastReport() {
     strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", gmtime(&t));
   }
 
+  const char* outcome = r.result == RESULT_PRINTED   ? "printed"
+                      : r.result == RESULT_TIMED_OUT ? "TIMED OUT, board restarted"
+                      :                                "FAILED";
   Log::info("PRINT", "Last attempt, %s UTC: %s after %us",
-            ts, r.ok ? "printed" : "FAILED", r.durationMs / 1000);
-  Log::info("PRINT", "  stack %u of %u bytes used, %u free",
-            r.stackUsed, r.stackUsed + r.stackFree, r.stackFree);
+            ts, outcome, r.durationMs / 1000);
+  if (r.result != RESULT_TIMED_OUT)
+    Log::info("PRINT", "  stack %u of %u bytes used, %u free",
+              r.stackUsed, r.stackUsed + r.stackFree, r.stackFree);
   Log::info("PRINT", "  lowest free heap that boot: %u bytes", r.heapMinEver);
 }
 
@@ -97,6 +117,13 @@ static void _logLastReport() {
 #define TICKET_URL      "https://paperflux.albanpetit.com/ticket/albanpetit"
 #define PRINT_STACK_KB  16
 #define LOOP_TICK_MS    60000
+
+// Safety net for a job that never returns. Nothing in the fetch or the decode
+// is expected to hang — the download carries its own deadline — but the loop
+// would otherwise wait on the task forever, and no watchdog would notice. The
+// tallest ticket the decoder accepts, 20000 rows at the ~77ms per row the
+// printer is paced at, takes about 26 minutes; the bound sits above that.
+#define PRINT_TIMEOUT_MS  (30UL * 60 * 1000)
 
 struct PrintArg {
   const char*       url;
@@ -135,7 +162,7 @@ bool printJob() {
   }
 
   // arg lives on this stack, which stays valid because we block below until
-  // the task has signalled completion.
+  // the task has signalled completion — or restart the board if it never does.
   PrintArg arg = { TICKET_URL, done, false, 0 };
 
   if (xTaskCreateStatic(_printTask, "print", sizeof(_printStack) / sizeof(StackType_t),
@@ -149,7 +176,15 @@ bool printJob() {
   }
 
   uint32_t startMs = millis();
-  xSemaphoreTake(done, portMAX_DELAY);
+  if (xSemaphoreTake(done, pdMS_TO_TICKS(PRINT_TIMEOUT_MS)) != pdTRUE) {
+    // A FreeRTOS task cannot be stopped safely from outside: it still uses arg
+    // and done, and whatever it has open would leak. Restart instead. The
+    // schedule lives in NVS, so the ticket stays due and is retried after boot.
+    Log::error("PRINT", "No result after %lumin — restarting", PRINT_TIMEOUT_MS / 60000);
+    _saveReport(RESULT_TIMED_OUT, millis() - startMs, 0, 0);
+    delay(100);  // give the console a chance to flush the line above
+    esp_restart();
+  }
   vSemaphoreDelete(done);
   uint32_t elapsedMs = millis() - startMs;
 
@@ -159,13 +194,7 @@ bool printJob() {
   if (arg.stackFree < 8192)
     Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
 
-  time_t now = 0;
-  time(&now);
-  PrintReport report = {
-    REPORT_VERSION, (uint8_t)(arg.ok ? 1 : 0), elapsedMs, used, arg.stackFree,
-    ESP.getMinFreeHeap(), (int64_t)now
-  };
-  _saveReport(report);
+  _saveReport(arg.ok ? RESULT_PRINTED : RESULT_FAILED, elapsedMs, used, arg.stackFree);
 
   return arg.ok;
 }
