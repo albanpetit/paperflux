@@ -335,8 +335,8 @@ void setup() {
   network.ensureConnected(); // blocks until WiFi, backing off up to 60 s between attempts
   printer.begin();
 
-  // NTP must be synced before the first HTTPS fetch: the TLS handshake checks
-  // the certificate validity window against the system clock.
+  // NTP must be synced before the first HTTPS fetch: the certificate validity
+  // window is checked against the system clock (see _leafCurrent() in Printer).
   if (!scheduler.begin())
     Log::warn("MAIN", "NTP sync failed — retrying from loop, no print until then");
 }

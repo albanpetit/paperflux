@@ -19,8 +19,8 @@ ESP32-C3.
 3. Connect to WiFi, retrying after 5, 10, 20 and 40 s, then every 60 s, until
    it succeeds
 4. Initialise the thermal printer (UART1 @ 9600 baud)
-5. Sync the clock over NTP — required before any HTTPS fetch, since the TLS
-   handshake validates the certificate against the system time
+5. Sync the clock over NTP — required before any HTTPS fetch, since the
+   certificate's validity dates are checked against the system time
 
 **Loop** (one tick per minute):
 
@@ -146,6 +146,16 @@ reprint on a board that already has, erase the flash (see
 
 [lib/printer/RootCA.h](lib/printer/RootCA.h) pins the roots trusted for the ticket
 endpoint. The certificate is verified, not blindly accepted.
+
+The framework's mbedTLS is built without `MBEDTLS_HAVE_TIME_DATE`, so the
+handshake itself never looks at validity dates. The firmware checks the server
+certificate's `notBefore`/`notAfter` against the NTP clock after the handshake,
+on every redirect hop, and refuses the response otherwise. Only the leaf is
+checked: Cloudflare sends GTS Root R4 cross-signed by GlobalSign, which expires
+in January 2028, while the chain actually verified ends at the self-signed R4
+pinned here.
+
+Redirects are followed by the firmware, up to three hops, HTTPS only.
 
 Cloudflare Universal SSL issues from Google Trust Services or Let's Encrypt, and
 each signs from a different root depending on the algorithm — Cloudflare picks the
@@ -409,6 +419,8 @@ pio run --target upload
 | `E wifi:Association refused too many times` | Followed by `[WIFI  ] WW  Disconnected — reason 208 ASSOC_COMEBACK_TIME_TOO_LONG`: the board was reset while associated, and the access point still holds its previous PMF-protected session. It asks the board to come back later, the driver gives up immediately, and the retry 5 s later connects. It shows twice at boot because the core retries once on its own, too early. Any other reason code is a genuine refusal — see the name it logs |
 | `[NTP   ] EE  Sync timeout` | No outbound UDP/123 — the firmware retries every tick and holds the print until the clock is valid |
 | `[PRINT ] EE  Clock not set` | NTP has not synced yet; the certificate cannot be validated without a valid clock |
+| `[PRINT ] EE  Certificate not valid now` | The server certificate is expired or not yet valid by the NTP clock — a stale certificate on the server, or a clock that NTP set wrong |
+| `[PRINT ] EE  Too many redirects` | The endpoint redirected more than three times — a redirect loop on the server |
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |
 | `[PRINT ] EE  Unsupported bit depth` | The endpoint returned a colour or 8-bit PNG instead of a 1-bit one |
 | `[PRINT ] EE  Transfer failed` | The connection dropped mid-body; the partial ticket is discarded rather than printed |

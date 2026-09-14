@@ -61,6 +61,10 @@
 // never learns that the WiFi went away.
 #define PNG_DOWNLOAD_TIMEOUT_MS 60000
 
+// Redirects followed before giving up. Each hop is a fresh TLS connection
+// whose certificate is checked like the first one's.
+#define MAX_REDIRECTS 3
+
 // ── Buffer stream ─────────────────────────────────────────────────────────────
 
 // Accumulates the HTTP body in RAM. With a known Content-Length the buffer is
@@ -135,6 +139,49 @@ private:
   bool     _failed;
   unsigned long _startMs;
 };
+
+// ── Certificate validity ──────────────────────────────────────────────────────
+
+// The framework's mbedTLS is built without MBEDTLS_HAVE_TIME_DATE (the
+// sdkconfig has CONFIG_MBEDTLS_HAVE_TIME_DATE unset), so the handshake checks
+// the chain up to a pinned root and the hostname, but never a validity
+// window: an expired certificate passes, and so would one whose key leaked
+// long after it was retired. The leaf is checked here instead.
+//
+// Only the leaf. The chain the server sends is not what mbedTLS verified
+// against: Cloudflare sends GTS Root R4 cross-signed by GlobalSign, which
+// expires in January 2028, while mbedTLS stops at the self-signed R4 pinned
+// in RootCA.h, valid until 2036. Checking the sent chain would reject a sound
+// connection from 2028 on.
+static int _cmpX509Time(const mbedtls_x509_time& a, const int b[6]) {
+  const int av[6] = { a.year, a.mon, a.day, a.hour, a.min, a.sec };
+  for (int i = 0; i < 6; i++)
+    if (av[i] != b[i]) return av[i] < b[i] ? -1 : 1;
+  return 0;
+}
+
+static bool _leafCurrent(const mbedtls_x509_crt* leaf, time_t now) {
+  if (!leaf) {
+    Log::error("PRINT", "No peer certificate to check");
+    return false;
+  }
+  struct tm t;
+  gmtime_r(&now, &t);
+  const int nowv[6] = { t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                        t.tm_hour, t.tm_min, t.tm_sec };
+  const mbedtls_x509_time& from = leaf->valid_from;
+  const mbedtls_x509_time& to   = leaf->valid_to;
+  if (_cmpX509Time(from, nowv) > 0 || _cmpX509Time(to, nowv) < 0) {
+    Log::error("PRINT", "Certificate not valid now: %04d-%02d-%02d to %04d-%02d-%02d",
+               from.year, from.mon, from.day, to.year, to.mon, to.day);
+    return false;
+  }
+  return true;
+}
+
+static bool _isRedirect(int code) {
+  return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+}
 
 // ── Minimal PNG decoder ───────────────────────────────────────────────────────
 
@@ -484,8 +531,8 @@ bool Printer::printUrl(const char* url) {
   Log::info("PRINT", "Heap before fetch: %u bytes free", ESP.getFreeHeap());
   Log::info("PRINT", "Fetching %s", url);
 
-  // Certificate validity is checked against the system clock, so a device that
-  // has not synced NTP yet would fail the handshake for the wrong reason.
+  // _leafCurrent() checks the certificate dates against the system clock, so
+  // a device that has not synced NTP yet would reject a sound certificate.
   time_t now = 0;
   time(&now);
   if (now < 1000000000UL) {
@@ -493,94 +540,125 @@ bool Printer::printUrl(const char* url) {
     return false;
   }
 
-  WiFiClientSecure client;
-  client.setCACert(TICKET_ROOT_CA);
+  String target = url;
+  for (int hop = 0; ; hop++) {
+    WiFiClientSecure client;
+    client.setCACert(TICKET_ROOT_CA);
 
-  HTTPClient http;
-  if (!http.begin(client, url)) {
-    Log::error("PRINT", "Malformed URL: %s", url);
-    return false;
-  }
-  // HTTPClient keeps the socket open for reuse by default, so end() below would
-  // leave the whole mbedTLS session — tens of KB, the parsed CA bundle included
-  // — allocated for the minutes the print takes, on top of the decoder buffers.
-  // We fetch one ticket a week, so there is nothing to reuse.
-  http.setReuse(false);
-  // Redirects are off by default: a moved endpoint would return 301 here and
-  // the backoff would retry it forever without ever printing. STRICT follows
-  // 301/302/307/303 for a GET, which is what this is. The scheme cannot be
-  // downgraded on the way — HTTPClient::setURL() refuses a location whose
-  // protocol differs from the current one — so the pinned roots still gate
-  // every hop.
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  int code = http.GET();
+    HTTPClient http;
+    if (!http.begin(client, target)) {
+      Log::error("PRINT", "Malformed URL: %s", target.c_str());
+      return false;
+    }
+    // HTTPClient keeps the socket open for reuse by default, so end() below
+    // would leave the whole mbedTLS session — tens of KB, the parsed CA bundle
+    // included — allocated for the minutes the print takes, on top of the
+    // decoder buffers. We fetch one ticket a week: there is nothing to reuse.
+    http.setReuse(false);
+    // Redirects are followed here rather than by HTTPClient, which switches
+    // connections internally and leaves only the last one to inspect. Every
+    // hop's certificate has to pass _leafCurrent(), or an expired certificate
+    // for the ticket host could redirect to any site the pinned CAs sign.
+    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+    int code = http.GET();
 
-  if (code != HTTP_CODE_OK) {
-    if (code < 0)
+    if (code < 0) {
       Log::error("PRINT", "Connection failed (%d) — TLS handshake or network; "
                           "if the CA rotated, regenerate RootCA.h", code);
-    else
-      Log::error("PRINT", "HTTP %d", code);
-    http.end();
-    return false;
-  }
-
-  // -1 when the response is chunked and no length is announced.
-  int announced = http.getSize();
-  Log::info("PRINT", "Content-Length: %d  Heap: %u", announced, ESP.getFreeHeap());
-
-  if (announced > PNG_MAX_BYTES) {
-    Log::error("PRINT", "Ticket too large: %d bytes", announced);
-    http.end();
-    return false;
-  }
-
-  {
-    BodyBuffer body(announced > 0 ? announced : PNG_INITIAL_CAP, PNG_MAX_BYTES);
-    if (!body.ok()) {
-      Log::error("PRINT", "Out of memory for PNG buffer  Heap: %u  largest block: %u",
-                 ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+      http.end();
+      return false;
+    }
+    // The request is out, but nothing of the response has been used yet.
+    if (!_leafCurrent(client.getPeerCertificate(), now)) {
       http.end();
       return false;
     }
 
-    int written = http.writeToStream(&body);
-    http.end();
-
-    int received = body.length();
-    Log::info("PRINT", "Downloaded %d bytes  Heap: %u", received, ESP.getFreeHeap());
-
-    if (!body.ok()) {
-      Log::error("PRINT", "Download aborted (stalled, buffer limit or OOM)");
-      return false;
-    }
-    // Negative return = HTTPC_ERROR_*: the transfer was cut short. A chunked
-    // response announces no length, so this is the only signal that the body is
-    // partial — without it a truncated ticket went to the decoder and came out
-    // half printed.
-    if (written < 0) {
-      Log::error("PRINT", "Transfer failed (%d) after %d bytes", written, received);
-      return false;
-    }
-    if (announced > 0 && received < announced) {
-      Log::error("PRINT", "Incomplete download (%d / %d bytes)", received, announced);
-      return false;
-    }
-    if (received < 8) {
-      Log::error("PRINT", "Response too short (%d bytes)", received);
-      return false;
+    if (_isRedirect(code)) {
+      String location = http.getLocation();
+      http.end();
+      if (hop == MAX_REDIRECTS) {
+        Log::error("PRINT", "Too many redirects (%d)", hop + 1);
+        return false;
+      }
+      // A path-only location stays on the current origin. Anything else must
+      // be absolute HTTPS: following a downgrade would bypass the pinned roots.
+      if (location.startsWith("/")) {
+        int pathAt = target.indexOf('/', strlen("https://"));
+        location = (pathAt < 0 ? target : target.substring(0, pathAt)) + location;
+      } else if (!location.startsWith("https://")) {
+        Log::error("PRINT", "HTTP %d to an unusable location: '%s'",
+                   code, location.c_str());
+        return false;
+      }
+      Log::info("PRINT", "HTTP %d — following to %s", code, location.c_str());
+      target = location;
+      continue;
     }
 
-    // Ownership moves out of BodyBuffer; _printPNG1bpp frees it internally.
-    uint8_t* png = body.release();
-
-    if (!_hasIENDTrailer(png, received)) {
-      Log::error("PRINT", "Truncated download: no IEND trailer in %d bytes", received);
-      free(png);
+    if (code != HTTP_CODE_OK) {
+      Log::error("PRINT", "HTTP %d", code);
+      http.end();
       return false;
     }
 
-    return _printPNG1bpp(png, received, _printer, _serial);
+    // -1 when the response is chunked and no length is announced.
+    int announced = http.getSize();
+    Log::info("PRINT", "Content-Length: %d  Heap: %u", announced, ESP.getFreeHeap());
+
+    if (announced > PNG_MAX_BYTES) {
+      Log::error("PRINT", "Ticket too large: %d bytes", announced);
+      http.end();
+      return false;
+    }
+
+    {
+      BodyBuffer body(announced > 0 ? announced : PNG_INITIAL_CAP, PNG_MAX_BYTES);
+      if (!body.ok()) {
+        Log::error("PRINT", "Out of memory for PNG buffer  Heap: %u  largest block: %u",
+                   ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        http.end();
+        return false;
+      }
+
+      int written = http.writeToStream(&body);
+      http.end();
+
+      int received = body.length();
+      Log::info("PRINT", "Downloaded %d bytes  Heap: %u", received, ESP.getFreeHeap());
+
+      if (!body.ok()) {
+        Log::error("PRINT", "Download aborted (stalled, buffer limit or OOM)");
+        return false;
+      }
+      // Negative return = HTTPC_ERROR_*: the transfer was cut short. A chunked
+      // response announces no length, so this is the only signal that the body is
+      // partial — without it a truncated ticket went to the decoder and came out
+      // half printed.
+      if (written < 0) {
+        Log::error("PRINT", "Transfer failed (%d) after %d bytes", written, received);
+        return false;
+      }
+      if (announced > 0 && received < announced) {
+        Log::error("PRINT", "Incomplete download (%d / %d bytes)", received, announced);
+        return false;
+      }
+      if (received < 8) {
+        Log::error("PRINT", "Response too short (%d bytes)", received);
+        return false;
+      }
+
+      // Ownership moves out of BodyBuffer; _printPNG1bpp frees it internally.
+      uint8_t* png = body.release();
+
+      if (!_hasIENDTrailer(png, received)) {
+        Log::error("PRINT", "Truncated download: no IEND trailer in %d bytes", received);
+        free(png);
+        return false;
+      }
+
+      return _printPNG1bpp(png, received, _printer, _serial);
+    }
   }
 }
 
