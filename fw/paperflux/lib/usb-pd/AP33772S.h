@@ -21,12 +21,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __AP33772S__
 #define __AP33772S__
 
-#if ARDUINO >= 100
 #include "Arduino.h"
 #include "Wire.h"
-#else
-#include "WProgram.h"
-#endif
 
 #define MAX_PDO_ENTRIES 13  // Define the maximum number of PDO entries you expect
 
@@ -69,11 +65,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define CMD_PD_CMDMSG 0x32
 #define CMD_PD_MSGRLT 0x33
 
-//Timer for AVS reminder signal
-#define ALARM_NUM1 1 // Timer 1
-#define ALARM_IRQ1 TIMER_IRQ_1
-#define DELAY1 500000 // In usecond , 0.5s
-
 typedef enum
 {
   STARTED_MSK   = 1 << 0,     // 0000 0001
@@ -84,34 +75,6 @@ typedef enum
   OCP_MSK       = 1 << 5,     // 0100 0000
   OTP_MSK       = 1 << 6      // 1000 0000
 } AP33772_MASK;
-
-typedef struct
-{
-  union
-  {
-    struct
-    {
-      byte newNegoSuccess : 1;
-      byte newNegoFail : 1;
-      byte negoSuccess : 1;
-      byte negoFail : 1;
-      byte reserved_1 : 4;
-    };
-    byte negoEvent;
-  };
-  union
-  {
-    struct
-    {
-      byte ovp : 1;
-      byte ocp : 1;
-      byte otp : 1;
-      byte dr : 1;
-      byte reserved_2 : 4;
-    };
-    byte protectEvent;
-  };
-} EVENT_FLAG_T;
 
 //DONE
 typedef struct {
@@ -171,49 +134,18 @@ public:
   // Fetch the source PDO profiles. Returns false if the controller does not
   // answer on I2C (absent, unpowered or wrong bus).
   bool begin();
-  void displayPDOInfo(int pdoIndex);
   void displayProfiles();
-  void mapPPSAVSInfo();
-  // All three return false if the request is rejected locally (bad index,
-  // wrong profile type, current/voltage out of range) or if the I2C write fails.
+  // Returns false if the request is rejected locally (bad index, not a fixed
+  // profile, current out of range) or if the I2C write fails.
   bool setFixPDO(int pdoIndex, int max_current);
-  bool setPPSPDO(int pdoIndex, int target_voltage, int max_current);
-  bool setAVSPDO(int pdoIndex, int target_voltage, int max_current);
-  // void setVoltage(int targetVoltage); // Unit in mV
-  void setNTC(int TR25, int TR50, int TR75, int TR100);
   bool setOutput(uint8_t flag);
-  // void setMask(AP33772_MASK flag);
-  // void clearMask(AP33772_MASK flag);
 
   // Monitor functions — all return -1 if the I2C transaction fails
-  int readTemp();
   int readVoltage();
-  int readCurrent();
-
-  // Adjustment functions
   int readVREQ();
   int readIREQ();
-  int readVSELMIN();
-  void setVSELMIN(int voltage);
-  int readUVPTHR();
-  void setUVPTHR(int value);
-  int readOVPTHR();
-  void setOVPTHR(int value);
-  int readOCPTHR();
-  void setOCPTHR(int value);
-  int readOTPTHR();
-  void setOTPTHR(int value);
-  int readDRTHR();
-  void setDRTHR(int value);
 
-  // Advance function to handle in other lib
-
-  int getPPSIndex();
-  int getAVSIndex();
   int findFixedPDO(int targetVoltageMV, int minCurrentMA);
-  
-  byte existPPS = 0; // PPS flag for setVoltage()
-  byte existAVS = 0; // AVS flag for setVoltage()
 
 private:
   // Both return false on I2C error (NACK or short read).
@@ -224,29 +156,14 @@ private:
   byte readBuf[READ_BUFF_LENGTH] = {0};
   byte writeBuf[WRITE_BUFF_LENGTH] = {0};
 
-  int _indexPPSUser = -1; // for getPPSIndex();
-  int _indexAVSUser = -1; // for getAVSIndex();
-
-  EVENT_FLAG_T event_flag = {0};
-  RDO_DATA_T rdoData = {0};
-
-  //Use for timer;
-  static int _voltageAVSbyte;
-  static int _currentAVSbyte;
-  static int _indexAVS;
-
-  //static void timerISR1();
-  //void setupAVSTimer();
-  //void cancelAVSTimer();
-
-  SRC_SPRandEPR_PDO_Fields SRC_SPRandEPRpdoArray[MAX_PDO_ENTRIES] = {0}; 
+  SRC_SPRandEPR_PDO_Fields SRC_SPRandEPRpdoArray[MAX_PDO_ENTRIES] = {0};
 
   //Helper functions
+  void displayPDOInfo(int pdoIndex);
   const char* displaySPRVoltageMin(unsigned int voltage_min);
   const char* displayEPRVoltageMin(unsigned int voltage_min);
   const char* displayCurrentRange(unsigned int current_max);
   int currentMap(int current);
-
 };
 
 

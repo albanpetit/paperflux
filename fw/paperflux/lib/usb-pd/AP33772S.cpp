@@ -18,18 +18,8 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#if ARDUINO >= 100
-#include "Arduino.h"
-#else
-#include "WProgram.h"
-#endif
-
 #include "AP33772S.h"
 #include <Log.h>
-
-int AP33772S::_voltageAVSbyte = 0;
-int AP33772S::_currentAVSbyte = 0;
-int AP33772S::_indexAVS = 0;
 
 /**
  * @brief Class constuctor
@@ -47,25 +37,7 @@ AP33772S::AP33772S(TwoWire &wire)
 bool AP33772S::begin()
 {
     delay(100);
-  
-    /*
-    After boot up expect:
-    NEWPDO      = 1
-    READY       = 1
-    STARTED     = 1
-    After read, STATUS reg will reset back to 0
-    */
 
-    // i2c_read(AP33772S_ADDRESS, CMD_STATUS, 1); // CMD: Read Status into read buff
-    // uint8_t temp = readBuf[0] & 0b00000111; //Isolate bit 0 to 2
-    // if(temp == 0b111) // NEWPDO = 1, I2C READY = 1, STARTED = 1;
-    // {
-    //     delay(100); //delay 100ms
-    //     i2c_read(AP33772S_ADDRESS, CMD_SRCPDO, 26);
-    //     Serial.println("Profile list detected: ");
-    // }
-
-    //Reread profile at startup
     if (!i2c_read(AP33772S_ADDRESS, CMD_SRCPDO, SRCPDO_READ_LENGTH)) {
         Log::error("USB-PD", "Controller not responding at 0x%02X", AP33772S_ADDRESS);
         return false;
@@ -76,11 +48,7 @@ bool AP33772S::begin()
         int pdoIndex = (i / 2);  // Calculate the PDO index
         SRC_SPRandEPRpdoArray[pdoIndex].byte0 = readBuf[i];
         SRC_SPRandEPRpdoArray[pdoIndex].byte1 = readBuf[i + 1];
-        // displayPDOInfo(pdoIndex);
     }
-
-    //Populate internal variable
-    mapPPSAVSInfo();
     return true;
 }
 
@@ -125,36 +93,12 @@ void AP33772S::displayPDOInfo(int pdoIndex) {
 }
 
 /**
- * @brief Search through the list of profile and look for PPS, AVS
- * @bug If system has 2 PPS profiles. The index only show the last one. Use displayPDOInfo() to check.
- */
-void AP33772S::mapPPSAVSInfo()
-{
-  for(int i = 1; i<=13; i++)
-  {
-    if(i < 8 && SRC_SPRandEPRpdoArray[i-1].pps.type == 1)
-    {
-      Log::info("USB-PD", "PPS profile at index %d", i);
-      _indexPPSUser = i;
-    }
-    else if(i >= 8 && SRC_SPRandEPRpdoArray[i-1].avs.type == 1)
-    {
-      Log::info("USB-PD", "AVS profile at index %d", i);
-      _indexAVSUser = i;
-    }
-  }
-}
-
-
-/**
  * @brief Request fixed PDO voltage, work for both standard and EPR mode
  * @param pdoIndex index 1
  * @param max_current unit in mA
  */
 bool AP33772S::setFixPDO(int pdoIndex, int max_current)
 {
-  // cancelAVSTimer();
-
   // Zero-initialised: VOLTAGE_SEL (bits 7:0) is not meaningful for a fixed PDO
   // but is still transmitted, so it must not carry stack garbage.
   RDO_DATA_T rdoData = {0};
@@ -198,193 +142,6 @@ bool AP33772S::setFixPDO(int pdoIndex, int max_current)
 }
 
 /**
- * @brief Request PPS voltage
- * @param pdoIndex index 1
- * @param target_voltage unit in mV
- * @param max_current unit in mA
- * @bug only work if min PPS voltage is 3.3V
- */
-bool AP33772S::setPPSPDO(int pdoIndex, int target_voltage, int max_current)
-{
-  // cancelAVSTimer();
-  RDO_DATA_T rdoData = {0};
-
-  if(pdoIndex < 1 || pdoIndex >= 8) {
-    Log::warn("USB-PD", "PPS index %d out of SPR range", pdoIndex);
-    return false;
-  }
-  if(SRC_SPRandEPRpdoArray[pdoIndex-1].pps.type != 1) {
-    Log::warn("USB-PD", "PDO %d is not a PPS profile", pdoIndex);
-    return false;
-  }
-
-  int currentCode = currentMap(max_current);
-  if(currentCode < 0) {
-    Log::warn("USB-PD", "PPS current %dmA out of encodable range", max_current);
-    return false;
-  }
-  if(currentCode > (int)SRC_SPRandEPRpdoArray[pdoIndex-1].pps.current_max)
-  {
-    Log::warn("USB-PD", "PPS current %dmA exceeds PDO %d capacity", max_current, pdoIndex);
-    return false;
-  }
-
-  // voltage_min encodes a range selector, not a voltage. 0 means the source
-  // did not advertise one, in which case the PPS floor of 3300mV applies.
-  int voltage_min_decoded = 3300;
-
-  if(target_voltage < voltage_min_decoded ||
-        target_voltage > SRC_SPRandEPRpdoArray[pdoIndex-1].pps.voltage_max*100)
-  {
-    Log::warn("USB-PD", "PPS voltage %dmV out of range for PDO %d", target_voltage, pdoIndex);
-    return false;
-  }
-
-  rdoData.REQMSG_Fields.PDO_INDEX = pdoIndex;
-  rdoData.REQMSG_Fields.VOLTAGE_SEL = target_voltage/100;  // Output Voltage in 100mV units
-  rdoData.REQMSG_Fields.CURRENT_SEL = currentCode;
-
-  writeBuf[0] = rdoData.byte0;  // Bits 7:0
-  writeBuf[1] = rdoData.byte1;  // Bits 15:8
-  return i2c_write(AP33772S_ADDRESS, CMD_PD_REQMSG, 2);
-}
-
-/**
- * @brief Request AVS voltage
- * @param pdoIndex index 1
- * @param target_voltage unit in mV
- * @param max_current unit in mA
- * @bug only work if min AVS voltage is 15V, AVS max voltage is not capped at 30V
- */
-bool AP33772S::setAVSPDO(int pdoIndex, int target_voltage, int max_current)
-{
-  // cancelAVSTimer();
-
-  RDO_DATA_T rdoData = {0};
-
-  if(pdoIndex < 8 || pdoIndex > MAX_PDO_ENTRIES) {
-    Log::warn("USB-PD", "AVS index %d out of EPR range", pdoIndex);
-    return false;
-  }
-  if(SRC_SPRandEPRpdoArray[pdoIndex-1].avs.type != 1) {
-    Log::warn("USB-PD", "PDO %d is not an AVS profile", pdoIndex);
-    return false;
-  }
-
-  int currentCode = currentMap(max_current);
-  if(currentCode < 0) {
-    Log::warn("USB-PD", "AVS current %dmA out of encodable range", max_current);
-    return false;
-  }
-  if(currentCode > (int)SRC_SPRandEPRpdoArray[pdoIndex-1].avs.current_max)
-  {
-    Log::warn("USB-PD", "AVS current %dmA exceeds PDO %d capacity", max_current, pdoIndex);
-    return false;
-  }
-
-  // voltage_min encodes a range selector, not a voltage. 0 means the source
-  // did not advertise one, in which case the AVS floor of 15000mV applies.
-  int voltage_min_decoded = 15000;
-
-  if(target_voltage < voltage_min_decoded ||
-        target_voltage > SRC_SPRandEPRpdoArray[pdoIndex-1].avs.voltage_max*200)
-  {
-    Log::warn("USB-PD", "AVS voltage %dmV out of range for PDO %d", target_voltage, pdoIndex);
-    return false;
-  }
-
-  rdoData.REQMSG_Fields.PDO_INDEX = pdoIndex;
-  rdoData.REQMSG_Fields.VOLTAGE_SEL = target_voltage/200;  // Output Voltage in 200mV units
-  rdoData.REQMSG_Fields.CURRENT_SEL = currentCode;
-
-  writeBuf[0] = rdoData.byte0;  // Bits 7:0
-  writeBuf[1] = rdoData.byte1;  // Bits 15:8
-  bool ok = i2c_write(AP33772S_ADDRESS, CMD_PD_REQMSG, 2);
-
-  _indexAVS = rdoData.REQMSG_Fields.PDO_INDEX;
-  _voltageAVSbyte = rdoData.REQMSG_Fields.VOLTAGE_SEL;
-  _currentAVSbyte = rdoData.REQMSG_Fields.CURRENT_SEL;
-
-  // Required to maintain AVS voltage negotiation.
-  // setupAVSTimer();
-  return ok;
-}
-
-// void AP33772S::timerISR1()
-// {
-//   // Clear the alarm irq
-//   hw_clear_bits(&timer_hw->intr, 1u << ALARM_NUM1);
-
-//   // Reset the alarm register
-//   timer_hw->alarm[ALARM_NUM1] = timer_hw->timerawl + DELAY1;
-
-//   RDO_DATA_T rdoData;
-//   rdoData.REQMSG_Fields.PDO_INDEX = _indexAVS;
-//   rdoData.REQMSG_Fields.VOLTAGE_SEL = _voltageAVSbyte;
-//   rdoData.REQMSG_Fields.CURRENT_SEL = _currentAVSbyte;
-
-//   // Trying to call non static function/variable
-//   // TODO Check scope if keep spawning too many object
-//   writeBuf[0] = rdoData.byte0;  // Store the upper 8 bits
-//   writeBuf[1] = rdoData.byte1;  // Store the lower 8 bits
-//   i2c_write(AP33772S_ADDRESS, CMD_PD_REQMSG, 2);
-// }
-
-// void AP33772S::setupAVSTimer()
-// {
-//   // Set up 0.5s timer using timer1
-//   hw_set_bits(&timer_hw->inte, 1u << ALARM_NUM1);
-//   // Associate an interrupt handler with the ALARM_IRQ
-//   irq_set_exclusive_handler(ALARM_IRQ1, timerISR1);
-//   // Enable the alarm interrupt
-//   irq_set_enabled(ALARM_IRQ1, true);
-//   // Write the lower 32 bits of the target time to the alarm register, arming it.
-//   timer_hw->alarm[ALARM_NUM1] = timer_hw->timerawl + DELAY1;
-// }
-
-// void AP33772S::cancelAVSTimer()
-// {
-//   hw_clear_bits(&timer_hw->inte, 1u << ALARM_NUM1); // Disable alarm interrupt
-//   hw_set_bits(&timer_hw->intr, 1u << ALARM_NUM1);   // Clear pending interrupt
-// }
-
-
-/**
- * @brief Set resistance value of 10K NTC at 25C, 50C, 75C and 100C.
- *          Default is 10000, 4161, 1928, 974Ohm
- * @param TR25, TR50, TR75, TR100 unit in Ohm
- * @attention Blocking function due to long I2C write, min blocking time 15ms
- */
-void AP33772S::setNTC(int TR25, int TR50, int TR75, int TR100)
-{
-  writeBuf[0] = TR25 & 0xff;
-  writeBuf[1] = (TR25 >> 8) & 0xff;
-  i2c_write(AP33772S_ADDRESS, CMD_TR25, 2);
-  delay(5);
-  writeBuf[0] = TR50 & 0xff;
-  writeBuf[1] = (TR50 >> 8) & 0xff;
-  i2c_write(AP33772S_ADDRESS, CMD_TR50, 2);
-  delay(5);
-  writeBuf[0] = TR75 & 0xff;
-  writeBuf[1] = (TR75 >> 8) & 0xff;
-  i2c_write(AP33772S_ADDRESS, CMD_TR75, 2);
-  delay(5);
-  writeBuf[0] = TR100 & 0xff;
-  writeBuf[1] = (TR100 >> 8) & 0xff;
-  i2c_write(AP33772S_ADDRESS, CMD_TR100, 2);
-}
-
-/**
- * @brief Read NTC temperature
- * @return tempearture in C
- */
-int AP33772S::readTemp()
-{
-    if (!i2c_read(AP33772S_ADDRESS, CMD_TEMP, 1)) return -1;
-    return readBuf[0]; // I2C read return 1C/LSB
-}
-
-/**
  * @brief Read VBUS voltage
  * @return voltage in mV
  */
@@ -392,16 +149,6 @@ int AP33772S::readVoltage()
 {
     if (!i2c_read(AP33772S_ADDRESS, CMD_VOLTAGE, 2)) return -1;
     return ((readBuf[1] << 8) | readBuf[0]) * 80; // I2C read return 80mV/LSB
-}
-
-/**
- * @brief Read VBUS current
- * @return current in mA
- */
-int AP33772S::readCurrent()
-{
-    if (!i2c_read(AP33772S_ADDRESS, CMD_CURRENT, 1)) return -1;
-    return readBuf[0] * 24; // I2C read return 24mA/LSB
 }
 
 /**
@@ -423,140 +170,6 @@ int AP33772S::readIREQ()
     if (!i2c_read(AP33772S_ADDRESS, CMD_IREQ, 1)) return -1;
     return readBuf[0] * 10; // I2C read return 10mA/LSB
 }
-
-/**
- * @brief Read VSELMIN register. The Minimum Selection Voltage
- * @return voltage in mV
- */
-int AP33772S::readVSELMIN()
-{
-  if (!i2c_read(AP33772S_ADDRESS, CMD_VSELMIN, 1)) return -1;
-  return readBuf[0] * 200; // I2C read return 200mV/LSB
-}
-
-/**
- * @brief Set VSELMIN register. The Minimum Selection Voltage
- * @param voltage in mV
- */
-void AP33772S::setVSELMIN(int voltage)
-{
-  writeBuf[0] = voltage/200; // 200mV/LSB
-  i2c_write(AP33772S_ADDRESS, CMD_VSELMIN, 1);
-}
-
-/**
- * @brief Read UVP Threshold, percentage(%) of VREQ
- * @return percentage, should only return 80%, 75%, or 70%. -1 for error
- */
-int AP33772S::readUVPTHR()
-{
-  if (!i2c_read(AP33772S_ADDRESS, CMD_UVPTHR, 1)) return -1;
-  switch(readBuf[0])
-  {
-    case 1:
-      return 80;
-    case 2:
-      return 75;
-    case 3:
-      return 70;
-  }
-  return -1;
-}
-
-/**
- * @brief Set UVP Threshold, percentage(%) of VREQ
- * @param value percentage. If 80% then value = 80
- */
-void AP33772S::setUVPTHR(int value)
-{
-  switch(value)
-  {
-    case 80:
-      writeBuf[0] = 1;
-      break;
-    case 75:
-      writeBuf[0] = 2;
-      break;
-    case 70:
-      writeBuf[0] = 3;
-      break;
-    default:
-      Log::warn("USB-PD", "UVP threshold %d%% invalid (expected 70, 75 or 80)", value);
-      return;
-  }
-  i2c_write(AP33772S_ADDRESS, CMD_UVPTHR, 1);
-}
-
-/**
- * @brief Read OVP Threshold Voltage is the VREQ voltage plus OVPTHR offset voltage (mV)
- * @return voltage in mV
- */
-int AP33772S::readOVPTHR()
-{
-  if (!i2c_read(AP33772S_ADDRESS, CMD_OVPTHR, 1)) return -1;
-  return readBuf[0] * 80; // I2C read return 80mV/LSB
-}
-
-/**
- * @brief Set OVP Threshold Voltage is the VREQ voltage plus OVPTHR offset voltage (mV)
- * @param voltage in mV
- */
-void AP33772S::setOVPTHR(int value)
-{
-  writeBuf[0] = value/80; //80mV/LSB
-  i2c_write(AP33772S_ADDRESS, CMD_OVPTHR, 1);
-}
-
-int AP33772S::readOCPTHR()
-{
-  if (!i2c_read(AP33772S_ADDRESS, CMD_OCPTHR, 1)) return -1;
-  return readBuf[0] * 50; // I2C read return 50mA/LSB
-}
-void AP33772S::setOCPTHR(int value)
-{
-  writeBuf[0] = value/50; // 50mA/LSB
-  i2c_write(AP33772S_ADDRESS, CMD_OCPTHR, 1);
-}
-int AP33772S::readOTPTHR()
-{
-  if (!i2c_read(AP33772S_ADDRESS, CMD_OTPTHR, 1)) return -1;
-  return readBuf[0]; // I2C read return 1C/LSB
-}
-void AP33772S::setOTPTHR(int value)
-{
-  writeBuf[0] = value; // 1C/LSB
-  i2c_write(AP33772S_ADDRESS, CMD_OTPTHR, 1);
-}
-int AP33772S::readDRTHR()
-{
-  if (!i2c_read(AP33772S_ADDRESS, CMD_DRTHR, 1)) return -1;
-  return readBuf[0]; // I2C read return 1C/LSB
-}
-void AP33772S::setDRTHR(int value)
-{
-  writeBuf[0] = value; // 1C/LSB
-  i2c_write(AP33772S_ADDRESS, CMD_DRTHR, 1);
-}
-
-
-/**
- * @brief Get internal PPS profile index (index start at 1)
- * @return indexPPS
- */
-int AP33772S::getPPSIndex()
-{
-  return _indexPPSUser;
-}
-
-/**
- * @brief Get internal AVS profile index (index start at 1)
- * @return indexAVS
- */
-int AP33772S::getAVSIndex()
-{
-  return _indexAVSUser;
-}
-
 
 const char* AP33772S::displaySPRVoltageMin(unsigned int voltage_min) {
   switch (voltage_min) {
