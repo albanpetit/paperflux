@@ -432,6 +432,8 @@ pio run --target upload
 | `[PRINT ] WW  Last attempt, …: INTERRUPTED` | The board reset during the job — the reset reason on the line above says why, `brownout` being the usual one. The ticket is held for the backoff interval rather than reprinted at once |
 | `[PRINT ] EE  Incomplete download` | The connection closed before the announced Content-Length arrived; the partial ticket is discarded rather than printed |
 | `[PRINT ] EE  Truncated download` | The body carries no IEND trailer, so the PNG is incomplete whatever the transport reported |
+| `[PRINT ] EE  Compressed data ends early` | The IDAT data runs out before the zlib stream ends — a malformed PNG. Rows already sent stay on paper, but nothing past the end of the data is printed |
+| `[PRINT ] EE  Data continues past the last row` | The image declares fewer rows than its data carries — a malformed PNG, rejected since its checksum cannot be reached |
 | `[PRINT ] EE  Checksum mismatch` | The ticket data was corrupted in transit; the adler32 trailer did not match |
 | `[USB-PD] EE  PD controller unreachable` | Three failed VOUT reads in a row — the I²C link to the AP33772S is down, not just the supply |
 | `[USB-PD] WW  VOUT left the … target` | The output went away after a successful negotiation — the supply was unplugged, or a protection opened the switch; the loop renegotiates before printing |

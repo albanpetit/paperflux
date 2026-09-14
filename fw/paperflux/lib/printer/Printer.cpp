@@ -369,7 +369,9 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   uint8_t* strip   = (uint8_t*)malloc(STRIP_HEIGHT * lineBytes);
   uint8_t* rowBuf  = (uint8_t*)malloc(rowBytes + 1); // filter byte + pixels
   uint8_t* prevRow = (uint8_t*)calloc(rowBytes, 1);
-  uint8_t* dict    = (uint8_t*)malloc(1 << 15);      // 32 KB LZ77 window
+  // Zeroed: a back-reference into the part of the window not written yet
+  // reads it, and uzlib leaves clearing it to the caller.
+  uint8_t* dict    = (uint8_t*)calloc(1 << 15, 1);   // 32 KB LZ77 window
   if (!strip || !rowBuf || !prevRow || !dict) {
     Log::error("PRINT", "OOM (buffers)  Heap: %u", ESP.getFreeHeap());
     free(strip); free(rowBuf); free(prevRow); free(dict); free(idatBuf);
@@ -407,12 +409,23 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   int y        = 0, stripRow = 0;
   int res      = TINF_OK;
   bool badFilter = false;
+  bool truncated = false;
 
   do {
     d.dest_start = chunk;
     d.dest       = chunk;
     d.dest_limit = chunk + sizeof(chunk);
     res = uzlib_uncompress_chksum(&d);
+
+    // Past the end of its input uzlib reads zeros and flags eof, but only a
+    // Huffman block checks the flag. A stored block copies the zeros out as
+    // pixels, which the inversion turns into solid black rows — a length of
+    // paper and a peak of heat before the stream errors at last. Nothing a
+    // call produced after running dry reaches the printer.
+    if (d.eof) {
+      truncated = true;
+      break;
+    }
 
     const uint8_t* p        = chunk;
     int            produced = (int)(d.dest - chunk);
@@ -458,17 +471,31 @@ static bool _printPNG1bpp(uint8_t* pngBuf, int pngLen,
   // checksum entirely for those tickets. Drain the tail so the stream reaches
   // TINF_DONE and the adler32 is actually compared, bounded in case a malformed
   // image declares fewer rows than it carries data.
-  for (int drain = 0; res == TINF_OK && !badFilter && drain < PNG_MAX_DRAIN_CHUNKS; drain++) {
+  for (int drain = 0;
+       res == TINF_OK && !badFilter && !truncated && drain < PNG_MAX_DRAIN_CHUNKS;
+       drain++) {
     d.dest_start = chunk;
     d.dest       = chunk;
     d.dest_limit = chunk + sizeof(chunk);
     res = uzlib_uncompress_chksum(&d);
+    if (d.eof) truncated = true;
   }
 
   free(dict); free(idatBuf);
   free(strip); free(rowBuf); free(prevRow);
 
   if (badFilter) return false;
+  if (truncated) {
+    Log::error("PRINT", "Compressed data ends early — rows=%d/%d", y, height);
+    return false;
+  }
+  // Still TINF_OK once the drain gave up: more than PNG_MAX_DRAIN_CHUNKS of
+  // data lie past the last row, and the adler32 was never reached. Accepting
+  // that printed an unverified ticket as if it had been checked.
+  if (res == TINF_OK && y == height) {
+    Log::error("PRINT", "Data continues past the last row — checksum not reached");
+    return false;
+  }
   if (res == TINF_CHKSUM_ERROR) {
     Log::error("PRINT", "Checksum mismatch — the ticket data was corrupted in transit");
     return false;
