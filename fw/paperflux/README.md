@@ -393,7 +393,7 @@ pio run --target upload
 | `fatal error: wifi-credentials.h` | The credentials header was never created — see [Configuration](#1-wifi-credentials-required) |
 | `Failed to connect to ESP32-C3` | Charge-only cable, wrong port, or auto-reset failed — use manual bootloader mode |
 | `[WIFI  ] EE  Connection timeout` | Wrong credentials, or a 5 GHz-only network |
-| `E wifi:Association refused too many times` | The access point refused the association. The `[WIFI  ] WW  Disconnected — reason …` line that follows names the reason the driver received. At boot it appears twice, because the core retries once on its own; the attempt is then abandoned within seconds and retried with a growing backoff |
+| `E wifi:Association refused too many times` | Followed by `[WIFI  ] WW  Disconnected — reason 208 ASSOC_COMEBACK_TIME_TOO_LONG`: the board was reset while associated, and the access point still holds its previous PMF-protected session. It asks the board to come back later, the driver gives up immediately, and the retry 5 s later connects. It shows twice at boot because the core retries once on its own, too early. Any other reason code is a genuine refusal — see the name it logs |
 | `[NTP   ] EE  Sync timeout` | No outbound UDP/123 — the firmware retries every tick and holds the print until the clock is valid |
 | `[PRINT ] EE  Clock not set` | NTP has not synced yet; the certificate cannot be validated without a valid clock |
 | `[PRINT ] EE  Connection failed (-1)` | TLS handshake failed — most often a rotated CA, regenerate [RootCA.h](lib/printer/RootCA.h) |

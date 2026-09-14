@@ -92,9 +92,12 @@ bool NetworkHelper::begin() {
 }
 
 void NetworkHelper::ensureConnected(unsigned long maxRetryIntervalMS) {
-  // A refusal can be transient on the access point's side, so the first
-  // retries come quickly; the backoff keeps a network that is really down
-  // from being hammered.
+  // The usual refusal is transient. After a reset the access point still
+  // holds the board's previous PMF-protected session, answers the new
+  // association with a comeback request while it checks that session, and
+  // the driver gives up at once (reason 208, ASSOC_COMEBACK_TIME_TOO_LONG).
+  // On the Livebox the retry 5 s later connects. The backoff only keeps a
+  // network that is really down from being hammered.
   unsigned long wait = RETRY_FIRST_MS;
   while (!begin()) {
     if (wait > maxRetryIntervalMS) wait = maxRetryIntervalMS;
