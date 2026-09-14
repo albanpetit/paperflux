@@ -284,19 +284,26 @@ bool printJob() {
   if (arg.stackFree < 8192)
     Log::warn("PRINT", "Stack margin below 8KB — raise PRINT_STACK_KB");
 
+  // printUrl() cannot see the printer lose power — the UART takes the bytes
+  // either way — so whatever it reported, a job during which VOUT went away
+  // did not put a whole ticket on paper. Hold the ticket rather than mark it
+  // done.
+  bool ok = arg.ok;
+
   // A protection trip opens VOUT mid-ticket — UVP, when the print head drags
-  // the supply down, is the likely one — and the printer simply stops.
+  // the supply down, is the likely one. UVP, OCP and OTP latch the output off,
+  // which the isPowered() check below would catch on its own. OVP does not:
+  // the AP33772S hard-resets and restarts by itself, so VOUT can be back by
+  // the end of the job, and the ticket used to be counted as printed.
   int faults = pd.readFaults();
   if (faults > 0) {
     char names[24];
     UsbPD::formatFaults(faults, names, sizeof(names));
-    Log::warn("PRINT", "PD protection tripped during the job: %s", names);
+    Log::error("PRINT", "PD protection tripped during the job: %s — ticket not counted", names);
+    _printerConfigured = false;  // the printer lost power, and our settings with it
+    ok = false;
   }
 
-  // printUrl() cannot see the printer lose power — the UART takes the bytes
-  // either way — so a job that ends with VOUT gone did not put a whole ticket
-  // on paper, whatever it reported. Hold the ticket rather than mark it done.
-  bool ok = arg.ok;
   if (ok && !pd.isPowered()) {
     Log::error("PRINT", "VOUT lost during the job — ticket not counted");
     ok = false;

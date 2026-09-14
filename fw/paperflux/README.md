@@ -331,8 +331,9 @@ Print on the external supply, then plug the board into a laptop and open the
 monitor. The three numbers that matter — how much stack the TLS handshake
 really needed, how low the heap went, how long the ticket took — are all there. So is
 any protection the PD controller tripped: `UVP` means the supply sagged below
-80 % of the negotiated voltage while the head fired. A job that ends with VOUT
-gone is recorded as failed, and the ticket stays due.
+80 % of the negotiated voltage while the head fired. A job that trips any
+protection, or ends with VOUT gone, is recorded as failed, and the ticket stays
+due.
 
 ---
 
@@ -435,7 +436,7 @@ pio run --target upload
 | `[USB-PD] WW  VOUT left the … target` | The output went away after a successful negotiation — the supply was unplugged, or a protection opened the switch; the loop renegotiates before printing |
 | `[USB-PD] EE  No compatible PDO found` | The charger offers neither 9 V nor 5 V @ 2 A — the printer will be underpowered |
 | `[MAIN  ] EE  No USB-PD power` | Renegotiation failed, so the printer has no VOUT; the ticket is held, not marked as printed |
-| `[PRINT ] WW  PD protection tripped during the job` | The AP33772S latched UVP, OVP, OCP or OTP mid-print and opened VOUT — `UVP` points at a supply that cannot hold the print head |
+| `[PRINT ] EE  PD protection tripped during the job` | The AP33772S tripped UVP, OVP, OCP or OTP mid-print and opened VOUT — `UVP` points at a supply that cannot hold the print head. The ticket is held and retried even when VOUT came back on its own, as it does after OVP |
 | `[PRINT ] EE  VOUT lost during the job` | The printer lost power mid-ticket; the ticket is held and retried instead of being marked as printed |
 | `[SCHED ] EE  NVS write failed` | Flash wear or a full NVS partition — the schedule is held in RAM and a reboot will reprint |
 | `[SCHED ] EE  Last print is …s in the future — discarding it` | The stored date is more than an interval ahead, so it was recorded under a wrong clock; it is dropped and the ticket prints now |
