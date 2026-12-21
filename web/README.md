@@ -157,44 +157,34 @@ mounted, and forwards port 4568. It passes `GITHUB_TOKEN` through from the host.
 
 ## Deployment
 
-Production is deployed with [Kamal 2](https://kamal-deploy.org), configured in
-[config/deploy.yml](config/deploy.yml):
+Production runs on the k3s cluster `cluster-0`. Its manifests and encrypted
+secrets are in the [homelab](https://github.com/albanpetit/homelab) repository,
+in `k8s/apps/paperflux/`.
 
-- **Image.** Built for `arm64` and pushed to `ghcr.io/albanpetit/paperflux`.
-- **Host.** A single one, reached over SSH through Cloudflare Access (`cloudflared`).
-- **Routing.** kamal-proxy routes `APP_HOST` to port 4568 and health-checks
-  `/health`. TLS is terminated by Cloudflare, so the proxy runs without SSL.
-- **Storage.** Logs and temporary files go to `/srv/apps/paperflux/{log,tmp}`
-  on the host.
+1. **Build, automatic.** [build.yml](../.github/workflows/build.yml) runs on
+   each push to `main` touching `web/**`, or manually. It builds the `amd64`
+   image and pushes it to `ghcr.io/albanpetit/paperflux`, tagged `latest` and
+   with the commit SHA. It only needs the built-in `GITHUB_TOKEN`.
+2. **Deploy, by hand.** Once the build is done, from a workstation with access
+   to the cluster:
 
-### From GitHub Actions
+   ```bash
+   kubectl -n paperflux rollout restart deploy/paperflux
+   kubectl -n paperflux rollout status deploy/paperflux
+   ```
 
-| Workflow | Trigger | Does |
-|---|---|---|
-| [setup.yml](../.github/workflows/setup.yml) | manual | `kamal setup`: first-time server provisioning |
-| [deploy.yml](../.github/workflows/deploy.yml) | push to `main` touching `web/**`, or manual | `kamal proxy reboot` then `kamal deploy` |
+   The new pod pulls `latest` and replaces the old one only when `/health`
+   answers.
 
-Repository secrets they need:
-
-| Secret | Used for |
-|---|---|
-| `DEPLOY_HOST`, `DEPLOY_USER` | SSH target |
-| `APP_HOST` | Public hostname routed by kamal-proxy |
-| `SSH_PRIVATE_KEY` | SSH key for `DEPLOY_USER` |
-| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | Cloudflare Access service token |
-| `GH_API_TOKEN` | Written as `GITHUB_TOKEN` to `.kamal/secrets`: the app's GitHub API token and the registry password |
-| `SESSION_SECRET` | App session secret |
-
-### From a workstation
+To go back to an earlier version, deploy its commit SHA:
 
 ```bash
-cp .kamal/secrets-example .kamal/secrets     # gitignored
-export DEPLOY_HOST=… DEPLOY_USER=… APP_HOST=…
-kamal deploy
+kubectl -n paperflux set image deploy/paperflux web=ghcr.io/albanpetit/paperflux:<sha>
 ```
 
-`cloudflared` must be installed and logged in. Useful aliases: `kamal logs`,
-`kamal shell`, `kamal console`.
+The Kamal files (`config/deploy.yml`, `.kamal/`, `kamal-deploy.sh`) and
+[setup.yml](../.github/workflows/setup.yml) belong to the previous deployment
+on a single Docker host and are no longer used in production.
 
 ---
 

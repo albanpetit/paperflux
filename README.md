@@ -38,12 +38,12 @@ flowchart LR
 
 | Folder | Contents | Tooling |
 |---|---|---|
-| [web/](web/) | Ticket rendering service, Docker image, Kamal deployment | Ruby 3.3, Sinatra, Ferrum, ImageMagick |
+| [web/](web/) | Ticket rendering service, Docker image | Ruby 3.3, Sinatra, Ferrum, ImageMagick |
 | [fw/](fw/) | Firmware for the board: USB-C PD, WiFi, scheduling, HTTPS, PNG decoding, printing | PlatformIO, Arduino on ESP32-C3 |
 | [ecad/](ecad/) | Schematic, 4-layer PCB, Gerbers, interactive BOM | KiCad |
 | [mcad/](mcad/) | Enclosure model and the board's 3D export | FreeCAD |
 | [doc/](doc/) | Bill of materials, component datasheets, photos | — |
-| [.github/workflows/](.github/workflows/) | Server setup and continuous deployment of `web/` | GitHub Actions |
+| [.github/workflows/](.github/workflows/) | Docker image build of `web/` | GitHub Actions |
 
 Each folder has its own README with the details.
 
