@@ -50,8 +50,11 @@ ssh:
   proxy_command: "cloudflared access ssh --hostname %h"
 
 # Builder configuration
+# arm64 for serveur-0 (Mac mini), amd64 for the k3s cluster (node-0)
 builder:
-  arch: arm64
+  arch:
+    - arm64
+    - amd64
 
 # Logging
 logging:
