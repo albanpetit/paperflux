@@ -1,4 +1,4 @@
-.PHONY: help install start stop restart logs build test verify clean deploy docker-up docker-down docker-logs docker-build kamal-setup kamal-deploy kamal-logs kamal-status kamal-restart kamal-rollback
+.PHONY: help install start stop restart logs build test verify clean deploy docker-up docker-down docker-logs docker-build
 
 help: ## Show this help message
 	@echo "PaperFlux - GitHub Stats Thermal Printer Generator"
@@ -50,22 +50,3 @@ docker-status: ## Show Docker status
 	./deploy.sh status
 
 deploy: docker-up ## Deploy with Docker (alias for docker-up)
-
-# Kamal commands (for Mac M1 server deployment)
-kamal-setup: ## Setup Kamal on remote server
-	./kamal-deploy.sh setup
-
-kamal-deploy: ## Deploy with Kamal to Mac M1
-	./kamal-deploy.sh deploy
-
-kamal-logs: ## Show Kamal deployment logs
-	./kamal-deploy.sh logs
-
-kamal-status: ## Show Kamal deployment status
-	./kamal-deploy.sh status
-
-kamal-restart: ## Restart Kamal deployment
-	./kamal-deploy.sh restart
-
-kamal-rollback: ## Rollback Kamal deployment
-	./kamal-deploy.sh rollback

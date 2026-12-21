@@ -1,6 +1,6 @@
 # Production Dockerfile for PaperFlux GitHub Stats Generator
 # Multi-stage build for smaller images
-# Supports: amd64, arm64 (Docker Compose, Kamal, standalone)
+# Supports: amd64, arm64 (Docker Compose, Kubernetes, standalone)
 
 FROM ruby:3.3-slim AS builder
 
