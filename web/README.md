@@ -62,7 +62,7 @@ producing this format.
 | Endpoint | Response |
 |---|---|
 | `GET /` | JSON: service name and endpoint list |
-| `GET /health` | JSON `{"status":"ok"}`. Used by Docker and Kamal health checks |
+| `GET /health` | JSON `{"status":"ok"}`. Used by Docker and Kubernetes health checks |
 | `GET /ticket/:username` | `image/png`, the ticket. `Cache-Control: public, max-age=300` |
 | `GET /ticket/:username.png` | Same as above |
 | `GET /preview/:username` | `text/html`, the ticket template before rasterisation |
@@ -101,7 +101,7 @@ Environment variables, read from `.env` (copy [.env.example](.env.example)):
 > `app.rb` loads `.env` with `Dotenv.overload`, so **values in `.env` take
 > precedence over variables already set in the environment**.
 
-`config/puma.rb` is loaded by `start.sh` in production and by Kamal. The Docker
+`config/puma.rb` is loaded by `start.sh` in production. The Docker
 image's default command starts Puma without it, in single mode.
 
 ---
@@ -151,7 +151,6 @@ mounted, and forwards port 4568. It passes `GITHUB_TOKEN` through from the host.
 | `make start` / `stop` / `restart` | Local Puma via `start.sh` |
 | `make test` | Calls `/health` on localhost |
 | `make docker-up` / `docker-down` / `docker-logs` / `docker-status` | Docker Compose via `deploy.sh` |
-| `make kamal-deploy` / `kamal-logs` / `kamal-status` / `kamal-rollback` | Kamal via `kamal-deploy.sh` |
 
 ---
 
@@ -165,26 +164,17 @@ in `k8s/apps/paperflux/`.
    each push to `main` touching `web/**`, or manually. It builds the `amd64`
    image and pushes it to `ghcr.io/albanpetit/paperflux`, tagged `latest` and
    with the commit SHA. It only needs the built-in `GITHUB_TOKEN`.
-2. **Deploy, by hand.** Once the build is done, from a workstation with access
-   to the cluster:
+2. **Deploy, by hand.** Once the build is done, from the homelab repository, on a
+   workstation with access to the cluster: set `newTag` to the commit SHA in
+   `k8s/apps/paperflux/kustomization.yaml`, then run:
 
    ```bash
-   kubectl -n paperflux rollout restart deploy/paperflux
-   kubectl -n paperflux rollout status deploy/paperflux
+   k8s/apply.sh k8s/apps/paperflux
    ```
 
-   The new pod pulls `latest` and replaces the old one only when `/health`
-   answers.
+   The new pod replaces the old one only when `/health` answers.
 
-To go back to an earlier version, deploy its commit SHA:
-
-```bash
-kubectl -n paperflux set image deploy/paperflux web=ghcr.io/albanpetit/paperflux:<sha>
-```
-
-The Kamal files (`config/deploy.yml`, `.kamal/`, `kamal-deploy.sh`) and
-[setup.yml](../.github/workflows/setup.yml) belong to the previous deployment
-on a single Docker host and are no longer used in production.
+To go back to an earlier version, do the same with its commit SHA.
 
 ---
 
@@ -192,7 +182,7 @@ on a single Docker host and are no longer used in production.
 
 | Symptom | Likely cause |
 |---|---|
-| `KeyError: key not found: "SESSION_SECRET"` at boot | `SESSION_SECRET` missing from `.env` or the Kamal secrets |
+| `KeyError: key not found: "SESSION_SECRET"` at boot | `SESSION_SECRET` missing from `.env` or the `paperflux` Secret |
 | `500` on `/ticket`, Chromium errors in the log | Not enough shared memory or seccomp blocking Chromium. Keep `shm_size` and `seccomp:unconfined` |
 | `[GithubClient] GraphQL errors` in the log | Missing or invalid token. Weekly figures fall back to public events, which undercount |
 | `403` from GitHub, stats all zero | Rate limit reached (5 000 requests/hour with a token) |
@@ -212,12 +202,10 @@ web/
 ├── templates/ticket.html.erb # ticket layout (384 px)
 ├── public/images/            # GitHub logo
 ├── config/
-│   ├── puma.rb
-│   └── deploy.yml            # Kamal
-├── .kamal/                   # deploy hooks, secrets template
+│   └── puma.rb
 ├── .devcontainer/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
-└── start.sh, deploy.sh, kamal-deploy.sh, verify.sh
+└── start.sh, deploy.sh, verify.sh
 ```
